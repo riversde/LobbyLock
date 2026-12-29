@@ -106,3 +106,7 @@ Windows 11), Windows Defender Firewall turned on.
 ## History
 This public repository starts at v0.2.8. Development history, review rounds and issue notes from earlier versions
 are kept in a private archive; some code comments still name those documents.
+
+## License
+MIT — see [LICENSE](LICENSE). The LobbyLock name and logo are not part of the license; you may use and modify the
+code, but please don't ship a modified version as LobbyLock.
