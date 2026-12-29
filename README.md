@@ -8,12 +8,13 @@ matchmaking has to use the close ones.
 
 > [!WARNING]
 > **Read before you install: use at your own risk.**
-> - LobbyLock is an independent, unofficial tool. It is **not made, approved or endorsed by Activision**, and
->   nobody at Activision has said it is allowed.
-> - Activision's [Terms of Use](https://www.activision.com/legal/terms-of-use) (Section 3(C)) restrict
->   unauthorized third-party software used with their games, including software that collects information
->   from the game's traffic or interferes with how the game connects. LobbyLock reads the timing of the
->   game's network traffic and blocks game servers in Windows Firewall, so it may fall under those rules.
+> - LobbyLock is an independent, unofficial tool. It is **not made, approved or endorsed by Activision**.
+> - Activision's [Terms of Use](https://www.activision.com/legal/terms-of-use) (Section 3(C)) prohibit
+>   unauthorized third-party software used with their games, including software that intercepts or collects
+>   information from or through the game. They also prohibit interfering with how the game works and, without
+>   written authorization, providing matchmaking services or intercepting, emulating or redirecting
+>   Activision's communication protocols. LobbyLock measures the timing of the game's network traffic and
+>   blocks connections to selected servers in Windows Firewall, so these rules may apply to it.
 > - Any action Activision takes (warnings, suspensions or bans) is on **your account**. Nobody can promise that
 >   LobbyLock will never be flagged, and the developer accepts no responsibility for it (see the MIT license:
 >   the software is provided "as is", without warranty).
@@ -73,9 +74,9 @@ Safety rules built in:
 - **Show my firewall rules** (⋯ menu) lists every LobbyLock rule in a dialog (name, direction, action,
   enabled, protocol, program, IP-range count) with a button that opens Windows Firewall (`wf.msc`).
 - The feedback zip hides the Windows user folder and user name (replaced by `%USERPROFILE%` and `<user>`).
-- No game process is opened or touched: game path and ports are read from Windows' process and UDP tables,
-  and LobbyLock never reads or changes game memory or files. This lowers the technical footprint, but it is
-  **not** a promise that anti-cheat or Activision will accept LobbyLock (see the warning at the top).
+- LobbyLock gets the game's executable path and UDP ports from Windows system information without opening the
+  game process, and it does not read or change game memory or game files. This does **not** guarantee that
+  anti-cheat or Activision will accept LobbyLock (see the warning at the top).
 
 ## Requirements
 Windows 10/11 x64, administrator rights (firewall rules + packet monitor), WebView2 runtime (built into
