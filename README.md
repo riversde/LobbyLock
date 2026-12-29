@@ -1,5 +1,7 @@
 # LobbyLock — v0.2.8 (beta)
 
+![platform](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6)
+
 Keeps Call of Duty on low-ping servers **without touching your router**. LobbyLock watches the pings COD
 sends to its datacenters, shows them on a live map, and blocks the far ones in **Windows Firewall** so
 matchmaking has to use the close ones.
