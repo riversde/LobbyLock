@@ -1,0 +1,268 @@
+# Build the Windows installer for an EXISTING LobbyLock release, test it with a real install/uninstall, and
+# hand it back as an artifact. Started only by tools/installer-release.sh (workflow_dispatch), which then
+# verifies the artifact and attaches it to the release. Nothing here publishes anything.
+#
+# Provenance: the installer packs the released LobbyLock.exe (downloaded from the release, sha256 must equal
+# the BUILD-MANIFEST value passed in), never a rebuilt exe; after a real install the installed file is hashed again.
+# request_id is a one-time value from installer-release.sh: it is in the run name and in VERIFY.txt, so the script
+# can tell its own run from any other dispatch on the same commit (review I-05).
+name: installer
+run-name: installer ${{ inputs.tag }} ${{ inputs.request_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag, e.g. v0.2.8"
+        required: true
+      exe_sha256:
+        description: "sha256 of LobbyLock.exe from dist/<tag>/BUILD-MANIFEST"
+        required: true
+      request_id:
+        description: "one-time id from tools/installer-release.sh (32 hex)"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installer-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  installer:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      # inputs only through env: never interpolated into script text
+      IN_TAG: ${{ inputs.tag }}
+      IN_SHA: ${{ inputs.exe_sha256 }}
+      IN_REQ: ${{ inputs.request_id }}
+      GH_TOKEN: ${{ github.token }}
+      INNO_URL: https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe
+      INNO_SHA256: 8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check inputs and get the released exe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:IN_TAG -notmatch '^v(\d+\.\d+\.\d+)$') { throw "tag must be vX.Y.Z: $env:IN_TAG" }
+          $ver = $Matches[1]
+          if ($env:IN_SHA -cnotmatch '^[0-9a-f]{64}$') { throw "exe_sha256 must be 64 lowercase hex characters" }
+          if ($env:IN_REQ -cnotmatch '^[0-9a-f]{32}$') { throw "request_id must be 32 lowercase hex characters" }
+          New-Item -ItemType Directory -Force rel, out, logs | Out-Null
+          gh release download $env:IN_TAG -R $env:GITHUB_REPOSITORY -p LobbyLock.exe -p LobbyLock.exe.sha256 -D rel
+          if ($LASTEXITCODE -ne 0) { throw "release download failed" }
+          $got = (Get-FileHash rel\LobbyLock.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          $rec = ((Get-Content rel\LobbyLock.exe.sha256 -Raw).Trim() -split '\s+')[0]
+          if ($got -ne $env:IN_SHA) { throw "released exe sha256 $got is not the BUILD-MANIFEST value $env:IN_SHA" }
+          if ($rec -ne $env:IN_SHA) { throw "release's LobbyLock.exe.sha256 ($rec) is not the BUILD-MANIFEST value" }
+          $pv = (Get-Item rel\LobbyLock.exe).VersionInfo.ProductVersion
+          if (-not ($pv -eq $ver -or $pv.StartsWith("$ver+"))) { throw "exe product version '$pv' is not $ver" }
+          "VER=$ver" | Out-File -Append $env:GITHUB_ENV
+          "released exe ok: $ver $got"
+
+      - name: Install Inno Setup 7 (official release, sha256 + signature checked)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Invoke-WebRequest $env:INNO_URL -OutFile innosetup.exe
+          $h = (Get-FileHash innosetup.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($h -ne $env:INNO_SHA256) { throw "Inno Setup installer sha256 $h is not the pinned $env:INNO_SHA256" }
+          $sig = Get-AuthenticodeSignature innosetup.exe
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Pyrsys B\.V\.') {
+            throw "Inno Setup signature not valid/expected: $($sig.Status) $($sig.SignerCertificate.Subject)" }
+          $p = Start-Process .\innosetup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-','/ALLUSERS','/LOG=logs\inno-install.log' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Inno Setup install exit $($p.ExitCode)" }
+          $iscc = Join-Path $env:ProgramFiles 'Inno Setup 7\ISCC.exe'
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found at $iscc" }
+          "ISCC=$iscc" | Out-File -Append $env:GITHUB_ENV
+
+      - name: Compile the installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = (Resolve-Path rel\LobbyLock.exe).Path
+          $out = (Resolve-Path out).Path
+          & $env:ISCC "/DMyAppVersion=$env:VER" "/DExePath=$exe" "/DOutputDir=$out" installer\LobbyLock.iss *>&1 | Tee-Object logs\iscc.log
+          if ($LASTEXITCODE -ne 0) { throw "ISCC exit $LASTEXITCODE" }
+          if (Select-String -Path logs\iscc.log -Pattern '^\s*Warning' -Quiet) { throw "ISCC reported warnings (see iscc.log)" }
+          # a second build with a LOWER version, only to test the downgrade guard (never uploaded)
+          New-Item -ItemType Directory -Force downgrade | Out-Null
+          & $env:ISCC "/DMyAppVersion=0.0.1" "/DExePath=$exe" "/DOutputDir=$((Resolve-Path downgrade).Path)" installer\LobbyLock.iss *> logs\iscc-downgrade.log
+          if ($LASTEXITCODE -ne 0) { throw "ISCC (downgrade test build) exit $LASTEXITCODE" }
+
+      - name: Test install, guards and uninstall on this Windows runner
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = (Resolve-Path "out\LobbyLock-v$env:VER-setup.exe").Path
+          $dir = Join-Path $env:ProgramFiles 'LobbyLock'
+          $exe = Join-Path $dir 'LobbyLock.exe'
+          $unins = Join-Path $dir 'unins000.exe'
+          $lnk = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\LobbyLock.lnk'
+          $key = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{F5FD34A0-95B7-4A12-B3E6-48FE81DBD9F9}_is1'
+          $capName = 'LobbyLock - packet monitor (inbound to LobbyLock.exe)'
+          function LogPath($name) { Join-Path $PWD "logs\$name" }
+          function Run($file, $log, [string[]]$extra = @()) {
+            $a = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=$(LogPath $log)") + $extra
+            (Start-Process $file -ArgumentList $a -Wait -PassThru).ExitCode }
+          function Check($ok, $what) { if (-not $ok) { throw "FAIL  $what" }; "PASS  $what" }
+          # review I-08: a failed firewall query must fail the test, never read as "no rules"
+          function LLRules { @(Get-NetFirewallRule -ErrorAction Stop | Where-Object { $_.DisplayName -like 'LobbyLock*' -or $_.Group -eq 'LobbyLock' }) }
+          function ExeHash { (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant() }
+          function NoCleanupIn($log) { $p = LogPath $log; (Test-Path $p) -and -not (Select-String -Path $p -Pattern 'Firewall cleanup' -Quiet) }
+          function WaitGone($path) { $t = 0; while ((Test-Path $path) -and $t -lt 60) { Start-Sleep 1; $t++ }; -not (Test-Path $path) }
+          # A process named LobbyLock.exe that does NOT hold LobbyLock's session mutex: stands in for a LobbyLock
+          # running in another Windows session, which AppMutex cannot see (review I-02).
+          $fakeDir = Join-Path $env:RUNNER_TEMP 'other-session'; New-Item -ItemType Directory -Force $fakeDir | Out-Null
+          Copy-Item "$env:SystemRoot\System32\PING.EXE" (Join-Path $fakeDir 'LobbyLock.exe')
+          function StartFake { Start-Process (Join-Path $fakeDir 'LobbyLock.exe') -ArgumentList '-n','600','127.0.0.1' -WindowStyle Hidden -PassThru }
+          function StopFake($p) { Stop-Process -Id $p.Id -Force; Wait-Process -Id $p.Id -Timeout 30 -ErrorAction SilentlyContinue }
+
+          Check ((LLRules).Count -eq 0) "runner starts with no LobbyLock firewall rules"
+
+          # 1. guards before the first install
+          $rc = Run $setup 'setup-other-dir.log' @('/DIR=C:\LLOther')
+          Check ($rc -ne 0 -and -not (Test-Path 'C:\LLOther\LobbyLock.exe') -and -not (Test-Path $exe)) "setup refuses a destination outside Program Files (exit $rc)"
+          $m = [System.Threading.Mutex]::new($true, 'Local\LobbyLock.main')
+          $rc = Run $setup 'setup-while-running.log'
+          $m.ReleaseMutex(); $m.Dispose()
+          Check ($rc -ne 0 -and -not (Test-Path $exe)) "setup refuses while LobbyLock runs in this session (exit $rc)"
+          $f = StartFake
+          $rc = Run $setup 'setup-while-other-session.log'
+          StopFake $f
+          Check ($rc -ne 0 -and -not (Test-Path $exe)) "setup refuses while LobbyLock runs in another session (exit $rc)"
+
+          # 2. install
+          $rc = Run $setup 'setup.log'
+          Check ($rc -eq 0) "install exit 0"
+          $h = ExeHash
+          Check ($h -eq $env:IN_SHA) "installed LobbyLock.exe is the released exe ($h)"
+          $names = (@(Get-ChildItem $dir -Recurse -Force | Where-Object Name -notlike 'unins*').Name) -join ','
+          Check ($names -eq 'LobbyLock.exe') "only LobbyLock.exe (+ uninstaller) in $dir ($names)"
+          Check (Test-Path $lnk) "Start menu shortcut"
+          Check (-not (Test-Path (Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'LobbyLock.lnk'))) "no desktop shortcut by default"
+          Check ((Get-ItemProperty $key).DisplayVersion -eq $env:VER) "uninstall entry shows version $env:VER"
+          # review I-14: by well-known SID and numeric rights, not by localized names
+          $writeBits = 0x2 -bor 0x4 -bor 0x10 -bor 0x40 -bor 0x100 -bor 0x10000 -bor 0x40000 -bor 0x80000 -bor 0x40000000 -bor 0x10000000
+          $broad = 'S-1-1-0','S-1-5-11','S-1-5-32-545','S-1-5-4','S-1-5-2'
+          $bad = @((Get-Acl $dir).Access | Where-Object {
+              $sid = try { $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value } catch { 'untranslatable' }
+              $_.AccessControlType -eq 'Allow' -and ($broad -contains $sid -or $sid -eq 'untranslatable') -and (([int64]$_.FileSystemRights) -band $writeBits) })
+          Check ($bad.Count -eq 0) "install folder grants no write/delete right to Everyone, Users, Authenticated or Interactive users"
+
+          # 3. reinstall over itself
+          $rc = Run $setup 'setup-again.log'
+          Check ($rc -eq 0 -and (ExeHash) -eq $env:IN_SHA) "reinstall over the same version"
+
+          # 4. the REAL app from Program Files: its rule, and both setup and uninstall refuse without touching it
+          $app = Start-Process $exe -PassThru
+          $t = 0; while (-not (LLRules | Where-Object DisplayName -eq $capName) -and $t -lt 90) { Start-Sleep 1; $t++ }
+          $realApp = [bool](LLRules | Where-Object DisplayName -eq $capName)
+          Check $realApp "real LobbyLock started from Program Files and created its packet-monitor rule"
+          $prog = (Get-NetFirewallRule -DisplayName $capName -ErrorAction Stop | Get-NetFirewallApplicationFilter -ErrorAction Stop).Program
+          Check ($prog -eq $exe) "its rule is bound to $prog"
+          $rc = Run $setup 'setup-while-app-runs.log'
+          Check ($rc -ne 0) "setup refuses while the real LobbyLock runs (exit $rc)"
+          $rc = Run $unins 'uninstall-while-app-runs.log'; Start-Sleep -Seconds 5
+          Check ((Test-Path $exe) -and (Test-Path $key)) "uninstall refuses while the real LobbyLock runs (exit $rc)"
+          Check (-not $app.HasExited -and [bool](LLRules | Where-Object DisplayName -eq $capName) -and (NoCleanupIn 'uninstall-while-app-runs.log')) "app still running, its rule still there, no cleanup was started"
+          Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id)" | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+          Stop-Process -Id $app.Id -Force
+          Wait-Process -Id $app.Id -Timeout 30 -ErrorAction SilentlyContinue
+          Check ([bool](LLRules | Where-Object DisplayName -eq $capName)) "packet-monitor rule left behind by the ended app (the uninstall must remove it)"
+
+          # 5. downgrade guard, and fail-closed on an unreadable installed version (review I-04)
+          $down = (Resolve-Path 'downgrade\LobbyLock-v0.0.1-setup.exe').Path
+          $rc = Run $down 'setup-downgrade.log'
+          Check ($rc -ne 0 -and (Get-ItemProperty $key).DisplayVersion -eq $env:VER -and (ExeHash) -eq $env:IN_SHA) "older setup refuses to downgrade (exit $rc)"
+          Set-ItemProperty $key DisplayVersion 'not-a-version'
+          $rc = Run $setup 'setup-bad-version.log'
+          Check ($rc -ne 0) "setup refuses when the installed version cannot be parsed (exit $rc)"
+          Remove-ItemProperty $key DisplayVersion
+          $rc = Run $setup 'setup-no-version.log'
+          Check ($rc -ne 0) "setup refuses when the installed version is missing (exit $rc)"
+          Set-ItemProperty $key DisplayVersion $env:VER
+
+          # 6. uninstall refusals, none may start the cleanup
+          $m = [System.Threading.Mutex]::new($true, 'Local\LobbyLock.main')
+          $rc = Run $unins 'uninstall-while-running.log'; Start-Sleep -Seconds 5
+          $m.ReleaseMutex(); $m.Dispose()
+          Check ((Test-Path $exe) -and (Test-Path $key) -and (NoCleanupIn 'uninstall-while-running.log')) "uninstall refuses while LobbyLock runs in this session, no cleanup (exit $rc)"
+          $f = StartFake
+          $rc = Run $unins 'uninstall-while-other-session.log'; Start-Sleep -Seconds 5
+          StopFake $f
+          Check ((Test-Path $exe) -and (Test-Path $key) -and (NoCleanupIn 'uninstall-while-other-session.log')) "uninstall refuses while LobbyLock runs in another session, no cleanup (exit $rc)"
+          $aside = Join-Path $env:RUNNER_TEMP 'LobbyLock.exe.aside'
+          Move-Item $exe $aside
+          $rc = Run $unins 'uninstall-missing-exe.log'; Start-Sleep -Seconds 5
+          $stillThere = (Test-Path $key) -and (Test-Path $unins)
+          if (Test-Path $dir) { Move-Item $aside $exe }   # if the uninstall went ahead the folder is gone
+          $sawMissing = Select-String -Path (LogPath 'uninstall-missing-exe.log') -Pattern 'Firewall cleanup: .* is missing' -Quiet
+          Check ($stillThere -and $sawMissing) "silent uninstall stops when LobbyLock.exe is missing (exit $rc)"
+          Check ((ExeHash) -eq $env:IN_SHA -and [bool](LLRules | Where-Object DisplayName -eq $capName)) "still installed, rule still there after the refusals"
+
+          # 6b. review round 2: a LobbyLock that shows up during the cleanup and exits again a moment later must still
+          #     stop the uninstall (it may have turned rules back on). The fake starts as soon as the uninstaller's
+          #     --cleanup child is seen and lives ~3 s, shorter than any "wait until it is gone" retry.
+          $rlog = LogPath 'uninstall-race.log'
+          $u = Start-Process $unins -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=$rlog" -PassThru
+          $seen = $false; $sw = [Diagnostics.Stopwatch]::StartNew()
+          while (-not $seen -and $sw.Elapsed.TotalSeconds -lt 60) {
+            $seen = [bool](Get-CimInstance Win32_Process -Filter "Name='LobbyLock.exe'" -ErrorAction Stop | Where-Object ExecutablePath -eq $exe)
+            if (-not $seen) { Start-Sleep -Milliseconds 50 } }
+          Check $seen "caught the uninstaller's --cleanup process running"
+          $f = Start-Process (Join-Path $fakeDir 'LobbyLock.exe') -ArgumentList '-n','4','127.0.0.1' -WindowStyle Hidden -PassThru
+          $t = 0; while ($t -lt 90 -and -not ((Test-Path $rlog) -and (Select-String -Path $rlog -Pattern 'Uninstall stopped|Uninstall process succeeded|Deleting file' -Quiet))) { Start-Sleep 1; $t++ }
+          Start-Sleep -Seconds 3
+          Wait-Process -Id $f.Id -Timeout 30 -ErrorAction SilentlyContinue
+          Check ((Select-String -Path $rlog -Pattern 'Firewall cleanup exit code: 0' -Quiet) -and (Select-String -Path $rlog -Pattern 'Uninstall stopped' -Quiet)) "cleanup ran, then the short-lived LobbyLock stopped the uninstall"
+          # review r3 N-04/N-05: stopped for the RIGHT reason (the post-cleanup query succeeded and counted a LobbyLock,
+          # not a WMI failure), and the fake really was running at that moment (start <= check time <= exit).
+          $post = Select-String -Path $rlog -Pattern 'LobbyLock process check \(exclude parent [1-9][0-9]*\): ok=(\d) count=(-?\d+)' | Select-Object -Last 1
+          Check ($post -and $post.Matches[0].Groups[1].Value -eq '1' -and [int]$post.Matches[0].Groups[2].Value -ge 1) "post-cleanup check succeeded and saw the other LobbyLock ($($post.Line))"
+          $when = [datetime]::ParseExact($post.Line.Substring(0, 23), 'yyyy-MM-dd HH:mm:ss.fff', [Globalization.CultureInfo]::InvariantCulture)
+          $f.WaitForExit()
+          Check ($f.StartTime -le $when -and $f.ExitTime -ge $when) "the fake LobbyLock was running at the post-cleanup check ($($f.StartTime.ToString('HH:mm:ss.fff')) <= $($when.ToString('HH:mm:ss.fff')) <= $($f.ExitTime.ToString('HH:mm:ss.fff')))"
+          Check ((Test-Path $exe) -and (Test-Path $key) -and (ExeHash) -eq $env:IN_SHA) "still installed after the race refusal"
+
+          # 7. the real uninstall: cleanup first (exact log, exit code), then everything is removed
+          $rc = Run $unins 'uninstall.log'
+          Check ($rc -eq 0) "uninstall exit 0"
+          Check ((WaitGone $exe) -and -not (Test-Path $key) -and -not (Test-Path $lnk)) "uninstall removed exe, uninstall entry and shortcut"
+          $ulog = LogPath 'uninstall.log'
+          Check ((Test-Path $ulog) -and (Select-String -Path $ulog -Pattern 'Firewall cleanup exit code: 0' -Quiet)) "uninstall.log shows LobbyLock --cleanup ran first (exit 0)"
+          Check ((LLRules).Count -eq 0) "no LobbyLock firewall rules left (the real app's packet-monitor rule is gone)"
+
+          [IO.File]::WriteAllText((Join-Path $PWD 'out\VERIFY.txt'),
+            "installed_exe_sha256=$h`nreal_app_test=True`nrequest_id=$env:IN_REQ`ntests=ALL INSTALLER TESTS PASSED`n")
+          "ALL INSTALLER TESTS PASSED"
+
+      - name: Checksums
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $f = "LobbyLock-v$env:VER-setup.exe"
+          $h = (Get-FileHash "out\$f" -Algorithm SHA256).Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText((Join-Path $PWD "out\$f.sha256"), "$h  $f`n")
+          [IO.File]::AppendAllText((Join-Path $PWD 'out\VERIFY.txt'), "setup_sha256=$h`nscript_commit=$env:GITHUB_SHA`ninno=7.1.1`n")
+          Get-Content out\VERIFY.txt
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: LobbyLock-installer
+          path: out/*
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer-logs
+          path: logs/*
+          retention-days: 7

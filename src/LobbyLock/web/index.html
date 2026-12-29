@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; form-action 'none'; frame-src 'none'; base-uri 'none'">
+<title>LobbyLock</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="app">
+  <header class="topbar">
+    <div class="brand">
+      <img src="logo.png" alt="" class="logo">
+      <div>
+        <div class="brand-name">LobbyLock</div>
+        <div class="brand-sub">Call of Duty server filter</div>
+      </div>
+    </div>
+    <div class="chips">
+      <div class="chip" id="chipGame"><span class="dot"></span><span class="txt"></span></div>
+      <div class="chip" id="chipCapture"><span class="dot"></span><span class="txt"></span></div>
+      <div class="chip" id="chipFw"><span class="dot"></span><span class="txt"></span></div>
+      <button class="bmc-btn" id="btnDonate" type="button"><img src="bmc-cup.png" alt=""><span data-i18n="donateBtn"></span></button>
+    </div>
+    <div class="top-actions">
+      <div class="seg lang" id="langSeg">
+        <button data-lang="en">EN</button><button data-lang="es">ES</button>
+      </div>
+      <button class="btn ghost" id="btnFeedback" data-i18n="feedback"></button>
+      <button class="icon-btn" id="btnMenu" aria-label="Menu">&#8943;</button>
+    </div>
+  </header>
+
+  <div id="banners"></div>
+
+  <main class="grid">
+    <section class="card hero" id="cardFilter">
+      <div class="card-title" data-i18n="filterTitle"></div>
+      <div class="filter-row">
+        <label class="big-switch" id="filterSwitch">
+          <input type="checkbox" id="filterInput">
+          <span class="track"><span class="knob"></span></span>
+        </label>
+        <div class="filter-text">
+          <div class="filter-state" id="filterState"></div>
+          <div class="muted small" id="filterDetail"></div>
+        </div>
+      </div>
+      <div class="filter-actions">
+        <button class="btn" id="btnPause"></button>
+        <span class="muted small" id="pauseInfo"></span>
+      </div>
+    </section>
+
+    <section class="card hero wide" id="cardSlider">
+      <div class="card-title-row">
+        <div class="card-title" data-i18n="pingLimit"></div>
+        <label class="mini-toggle"><input type="checkbox" id="useLatency"><span data-i18n="useLatency"></span></label>
+      </div>
+      <div class="slider-row">
+        <div class="ping-big"><span id="pingValue">95</span><small>ms</small></div>
+        <div class="slider-wrap">
+          <div class="slider-ticks" id="sliderTicks"></div>
+          <input type="range" id="pingSlider" min="30" max="250" step="5" value="95">
+          <div class="slider-scale"><span>30</span><span>100</span><span>175</span><span>250 ms</span></div>
+        </div>
+      </div>
+      <div class="preview" id="preview"></div>
+      <div class="presets">
+        <span class="muted small" data-i18n="presetLabel"></span>
+        <div class="seg small" id="presetSeg">
+          <button data-preset="none" data-i18n="presetNone"></button>
+          <button data-preset="na" data-i18n="presetNA"></button>
+          <button data-preset="americas" data-i18n="presetAmericas"></button>
+          <button data-preset="eu" data-i18n="presetEU"></button>
+        </div>
+      </div>
+    </section>
+
+    <section class="card hero" id="cardMatch"></section>
+
+    <section class="card map-card">
+      <div class="card-title-row">
+        <div class="card-title" data-i18n="mapTitle"></div>
+        <div class="seg small" id="viewSeg">
+          <button data-view="world" data-i18n="viewWorld"></button>
+          <button data-view="americas" data-i18n="viewAmericas"></button>
+          <button data-view="europe" data-i18n="viewEurope"></button>
+          <button data-view="asia" data-i18n="viewAsia"></button>
+        </div>
+      </div>
+      <div class="map-wrap" id="mapWrap">
+        <svg id="map" viewBox="0 25 1000 395" preserveAspectRatio="xMidYMid meet">
+          <defs>
+            <radialGradient id="glow"><stop offset="0" stop-color="#3cf0a0" stop-opacity=".55"/><stop offset="1" stop-color="#3cf0a0" stop-opacity="0"/></radialGradient>
+          </defs>
+          <g id="graticule"></g>
+          <path id="land"></path>
+          <g id="ripples"></g>
+          <g id="dots"></g>
+          <g id="matchLayer"></g>
+        </svg>
+        <div class="map-legend">
+          <span><i class="lg allowed"></i><span data-i18n="stAllowed"></span></span>
+          <span><i class="lg blocked"></i><span data-i18n="stBlocked"></span></span>
+          <span><i class="lg deferred"></i><span data-i18n="stDeferred"></span></span>
+          <span><i class="lg unmeasured"></i><span data-i18n="stUnmeasured"></span></span>
+        </div>
+        <div class="map-hint muted small" data-i18n="mapHint"></div>
+        <div class="tooltip" id="tooltip"></div>
+      </div>
+    </section>
+
+    <section class="card regions-card">
+      <div class="card-title-row">
+        <div class="card-title"><span data-i18n="regionsTitle"></span> <span class="count" id="regionCount"></span></div>
+      </div>
+      <div class="tabs" id="contTabs"></div>
+      <input class="search" id="search" type="search" autocomplete="off">
+      <div class="region-list" id="regionList"></div>
+    </section>
+
+    <section class="card bottom" id="cardHistory">
+      <div class="card-title" data-i18n="historyTitle"></div>
+      <div class="history" id="history"></div>
+    </section>
+
+    <section class="card bottom" id="cardActivity">
+      <div class="card-title" data-i18n="activityTitle"></div>
+      <div class="activity" id="activity"></div>
+    </section>
+  </main>
+</div>
+
+<div class="drawer-backdrop" id="drawerBackdrop"></div>
+<aside class="drawer" id="drawer"></aside>
+<div class="menu" id="menu"></div>
+<div class="overlay" id="onboard"></div>
+<div class="overlay" id="confirm"></div>
+<div class="overlay" id="rulesDlg"></div>
+<div id="toasts"></div>
+
+<script src="worldmap.js"></script>
+<script src="i18n.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <RootNamespace>LobbyLock.Core</RootNamespace>
+    <AssemblyName>LobbyLock.Core</AssemblyName>
+    <Version>0.2.8</Version>
+    <FileVersion>0.2.8.0</FileVersion>
+    <Authors>LobbyLock</Authors>
+    <Company>LobbyLock</Company>
+    <Product>LobbyLock</Product>
+    <Copyright>Copyright (c) 2026 LobbyLock</Copyright>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Data\regions.json.gz" LogicalName="LobbyLock.regions.json.gz" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="CoreCheck" />
+  </ItemGroup>
+
+</Project>
