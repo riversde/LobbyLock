@@ -472,7 +472,8 @@
       preset: r.ms === null ? t("reasonPreset", { preset: presetName(S.settings.preset) })
         : !S.settings.useLatency ? t("reasonPresetNoLatency", { preset: presetName(S.settings.preset), ms: round(r.ms) })
         : r.stale ? t("reasonPresetOld", { preset: presetName(S.settings.preset), ms: round(r.ms) })
-        : t("reasonPreset", { preset: presetName(S.settings.preset) }), none: r.silent > 0 ? t("reasonSilent") : t("reasonNone"), match: t("reasonMatch"),
+        // review v0.2.9 R4 (low): settings just changed and the plan is not rebuilt yet; never call a measured region unmeasured
+        : t("reasonPresetMeasured", { preset: presetName(S.settings.preset) }), none: r.silent > 0 ? t("reasonSilent") : t("reasonNone"), match: t("reasonMatch"),
       retest: t("reasonRetest", { ms: round(r.ms), limit: S.settings.threshold }) }[r.reason] || "";
     const html = `<button class="icon-btn close" id="drawerClose">✕</button>
       <div class="muted small">${esc(r.provider)} · ${contName(r.continent)}</div>
