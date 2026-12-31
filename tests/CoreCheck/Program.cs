@@ -632,12 +632,13 @@ namespace CoreCheck
 
             // ---- controller: opening LobbyLock again re-tests; a result that ages while running is re-tested too
             uint dalIp = db.Get(dal)!.Ranges[0].Start + 10, lonIp = db.Get(lon)!.Ranges[0].Start + 10;
-            (AppController C, MemoryFirewall Fw, Func<long> Clock, Action<int> Run, Action<TimeSpan> Shift) Make(DateTime seen, DateTime now0, double lonMs = 150, double dalMs = 80)
+            (AppController C, MemoryFirewall Fw, Func<long> Clock, Action<int> Run, Action<TimeSpan> Shift) Make(DateTime seen, DateTime now0, double lonMs = 150, double dalMs = 80, int limit = 75, RegionStat? extra = null)
             {
                 var dir = TempDir();
                 var st = new PersistedState { CleanExit = true };
-                st.Settings.FilterOn = true; st.Settings.ThresholdMs = 75; st.Settings.Preset = Presets.NorthAmerica; st.Settings.Onboarded = true;
+                st.Settings.FilterOn = true; st.Settings.ThresholdMs = limit; st.Settings.Preset = Presets.NorthAmerica; st.Settings.Onboarded = true;
                 st.Stats.Add(Stat(dal, dalMs, seen)); st.Stats.Add(Stat(lon, lonMs, seen));
+                if (extra != null) st.Stats.Add(extra);
                 new Store(dir).Save(st);
                 long clock = 0; var now = now0;
                 var fw = new MemoryFirewall();
@@ -694,7 +695,7 @@ namespace CoreCheck
                   && stillRetesting);
 
             // the controller marks the re-tested regions in the engine (Dallas above)
-            Check("retest ctl: re-tested region is marked in the engine", a.C.EngineForTests.IsRetesting(dal) && !a.C.EngineForTests.IsRetesting(lon));
+            Check("retest ctl: re-tested region is marked in the engine", a.C.Engine.IsRetesting(dal) && !a.C.Engine.IsRetesting(lon));
 
             // review v0.2.9 F03: expiry that changes only the reason (same blocked ranges) refreshes what is shown
             // London 80 ms vs 75: blocked on latency, and the NA rule blocks it too. Dallas far (150 ms) so nothing else
@@ -710,6 +711,58 @@ namespace CoreCheck
             string r2 = LonReason();
             Check("retest ctl: reason refreshed without a firewall change", r1 == "latency" && r2 == "preset" && c3.Fw.Blocks(lonIp)
                   && c3.Fw.ApplyCount == ap3, $"{r1} -> {r2}, applies {ap3}->{c3.Fw.ApplyCount}");
+
+            // review v0.2.9 R2-01: a settings change marks/unmarks re-tests at once, not after the 1.2 s debounce, so a COD
+            // check that finishes right after the change uses the new marks. Each case runs twice: once to find the tick
+            // that closes the check, then again with the limit changed just before that tick.
+            bool IsLocalPc(uint ip) => ip == Ip("192.168.100.26");
+            (int CloseTick, RegionStat Mia, bool Blocked, bool Marked) Transition(int limit0, int? limit1, int cmdTick, double miaMs, List<double> old)
+            {
+                var m = Make(t0.AddMinutes(1), t0, dalMs: 150, limit: limit0,
+                             extra: new RegionStat { Key = mia, Recent = old, Sweeps = old.Count, LastSeenUtc = t0.AddHours(-3) });
+                m.Run(20);
+                long tp = m.Clock() + 100;
+                int i = 0;
+                foreach (var (ipText, ms) in WithMiami(miaMs))
+                {
+                    long t = tp + (i++ % 20) * 100;
+                    for (int k = 0; k < 6; k++)
+                    {
+                        PacketParser.TryParseIPv4Udp(PacketParser.Build(Ip("192.168.100.26"), Ip(ipText), 3075, 30000, 18), out var po); m.C.OnCapturedPacket(t, po, IsLocalPc);
+                        t += (long)ms;
+                        PacketParser.TryParseIPv4Udp(PacketParser.Build(Ip(ipText), Ip("192.168.100.26"), 30000, 3075, 27), out var pi); m.C.OnCapturedPacket(t, pi, IsLocalPc);
+                        t += 3;
+                    }
+                }
+                int close = -1;
+                for (int k = 0; k < 40; k++)
+                {
+                    if (k == cmdTick && limit1 is int l1) m.C.HandleCommand("{\"cmd\":\"setThreshold\",\"value\":" + l1 + "}");
+                    m.Run(1);
+                    if (close < 0 && m.C.Engine.SweepCount > 0) close = k;
+                }
+                uint miaIp = Ip(WithMiami(miaMs).First(x => db.Lookup(Ip(x.Item1))?.Key == mia).Item1);
+                return (close, m.C.Engine.GetStats().Single(x => x.Key == mia), m.Fw.Blocks(miaIp), m.C.Engine.IsRetesting(mia));
+            }
+            // limit 85 -> 75 (Miami's old 80 becomes a re-test) just before a 45 ms check closes: the 45 replaces the old 80s
+            int closeA = Transition(85, null, -1, 45, new List<double> { 80, 80, 80 }).CloseTick;
+            var ta = Transition(85, 75, closeA, 45, new List<double> { 80, 80, 80 });
+            Check("retest ctl: lowering the limit marks the re-test at once", closeA >= 0 && ta.Mia.Recent.Count == 1 && !ta.Blocked,
+                  $"close {closeA}, recent {string.Join(",", ta.Mia.Recent)}, blocked {ta.Blocked}");
+            // limit 75 -> 85 (Miami's 80 is no longer a re-test) just before a 110 ms check closes: the old window is kept
+            int closeB = Transition(75, null, -1, 110, new List<double> { 80, 80, 80, 80, 80 }).CloseTick;
+            var tb = Transition(75, 85, closeB, 110, new List<double> { 80, 80, 80, 80, 80 });
+            Check("retest ctl: raising the limit unmarks the re-test at once", closeB >= 0 && tb.Mia.Recent.Count == 6 && tb.Mia.Median == 80 && !tb.Blocked,
+                  $"close {closeB}, recent {string.Join(",", tb.Mia.Recent)}, blocked {tb.Blocked}");
+            // the engine never re-arms a re-test the measurement already consumed (stale plan snapshot)
+            var eSnap = new QosEngine(db, () => start.AddMinutes(10));
+            eSnap.LoadState(new[] { new RegionStat { Key = mia, Recent = new List<double> { 45 }, Sweeps = 1, LastSeenUtc = start.AddMinutes(9) } }, null);
+            eSnap.SetRetestKeys(new[] { mia }, new Dictionary<string, DateTime?> { [mia] = before });
+            Check("retest engine: stale snapshot does not re-arm a consumed re-test", !eSnap.IsRetesting(mia));
+            eSnap.SetRetestKeys(new[] { mia }, new Dictionary<string, DateTime?> { [mia] = start.AddMinutes(9) });
+            Check("retest engine: current snapshot marks it", eSnap.IsRetesting(mia));
+            eSnap.ResetStats();
+            Check("retest engine: reset clears the marks", !eSnap.IsRetesting(mia));
         }
 
         private static void FeedGuardTests()

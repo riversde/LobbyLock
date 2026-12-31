@@ -610,17 +610,27 @@ namespace LobbyLock.Core
         private long _lastFreshnessCheck;
 
         internal Freshness CurrentFreshness() => new(_utcNow(), _sessionStartUtc);
-        internal QosEngine EngineForTests => _engine;
 
         private BlockPlan BuildPlan()
         {
-            var plan = Planner.BuildProtecting(_engine.Db, _engine.GetStats(), Settings, ProtectedIps(), CurrentFreshness());
-            // review v0.2.9 F01: a re-tested region's next result replaces its old ones (set from every plan build)
-            _engine.SetRetestKeys(plan.Decisions.Where(d => d.Reason == "retest").Select(d => d.Region.Key));
+            var stats = _engine.GetStats();
+            var plan = Planner.BuildProtecting(_engine.Db, stats, Settings, ProtectedIps(), CurrentFreshness());
+            // review v0.2.9 F01: a re-tested region's next result replaces its old ones (set from every plan build);
+            // R2-01: regions measured after this stats snapshot are not re-marked
+            _engine.SetRetestKeys(plan.Decisions.Where(d => d.Reason == "retest").Select(d => d.Region.Key),
+                                  stats.ToDictionary(x => x.Key, x => x.LastSeenUtc, StringComparer.Ordinal));
             return plan;
         }
 
-        private void MarkDirty(long now) => _dirtyAt = now;
+        /// <summary>Settings (limit, latency rule, region rule, overrides) or the server list changed: the firewall
+        /// update waits for the debounce, but which regions are being re-tested must follow at once, or a check that
+        /// finishes inside the debounce is measured with the old marks (review v0.2.9 R2-01). The plan is not stored.</summary>
+        private void MarkDirty(long now)
+        {
+            _dirtyAt = now;
+            try { BuildPlan(); }
+            catch (Exception ex) { _log.Write("Re-test marks not refreshed: " + ex.Message); }
+        }
 
         /// <summary>Make Windows Firewall match the plan. Cheap when nothing changed.</summary>
         public void Reconcile(string why, bool force = false)

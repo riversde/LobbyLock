@@ -511,10 +511,23 @@ namespace LobbyLock.Core
         /// <summary>v0.2.9: regions whose old result is set aside for a re-test (Planner reason "retest"). Their next
         /// successful measurement replaces the old results instead of joining them; set from every plan build.</summary>
         private HashSet<string> _retestKeys = new(StringComparer.Ordinal);
-        public void SetRetestKeys(IEnumerable<string> keys)
+        /// <param name="seenAtSnapshot">LastSeenUtc of each region in the stats snapshot the plan was built from (review
+        /// v0.2.9 R2-01): a region measured after that snapshot is not marked again, so a stale plan cannot re-arm a
+        /// re-test the measurement already consumed.</param>
+        public void SetRetestKeys(IEnumerable<string> keys, IReadOnlyDictionary<string, DateTime?>? seenAtSnapshot = null)
         {
-            var set = new HashSet<string>(keys, StringComparer.Ordinal);
-            lock (_gate) _retestKeys = set;
+            var wanted = keys.ToList();
+            lock (_gate)
+            {
+                var set = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var k in wanted)
+                {
+                    if (seenAtSnapshot != null && seenAtSnapshot.TryGetValue(k, out var seen)
+                        && _stats.TryGetValue(k, out var cur) && cur.LastSeenUtc != seen) continue;
+                    set.Add(k);
+                }
+                _retestKeys = set;
+            }
         }
         internal bool IsRetesting(string key) { lock (_gate) return _retestKeys.Contains(key); }
         public List<MatchRecord> GetHistory() { lock (_gate) return _history.ToList(); }
@@ -537,7 +550,7 @@ namespace LobbyLock.Core
         public void ResetStats()
         {
             // review v0.2.8 F06: a check measured just before the reset must not be reported after it
-            lock (_gate) { _stats.Clear(); _history.Clear(); LastSweep = null; SweepCount = 0; _pending.Clear(); _partials.Clear(); _partialProbes.Clear(); }
+            lock (_gate) { _stats.Clear(); _history.Clear(); LastSweep = null; SweepCount = 0; _pending.Clear(); _partials.Clear(); _partialProbes.Clear(); _retestKeys = new HashSet<string>(StringComparer.Ordinal); }
         }
 
         private static RegionStat Clone(RegionStat s) => new()

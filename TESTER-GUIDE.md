@@ -16,7 +16,8 @@ pasa, **Pausar 30 min** o **Filtro APAGADO** lo deja todo como antes al instante
   un chequeo de servidores de COD lo mida otra vez. Los chequeos de COD son irregulares y no siempre incluyen todos
   los datacenters, así que puede tardar una sesión completa o más; mientras tanto COD puede ponerte en él. El
   resultado nuevo reemplaza a los anteriores; si sigue lento, se bloquea de nuevo. En el panel del datacenter dice
-  "Midiendo de nuevo". Los datacenters más lejanos siguen bloqueados.
+  "Midiendo de nuevo". Los datacenters más lejanos siguen bloqueados. (El ping que se muestra es la mediana de los
+  chequeos recientes de ese datacenter.)
 - Si una actualización de las listas de servidores quitaría un datacenter de COD (o más de la mitad de sus
   direcciones), se rechaza y se mantiene la lista actual.
 - **Probar:** cierra LobbyLock (bandeja → Salir) y ábrelo otra vez. Un datacenter que estaba bloqueado por poco
@@ -153,7 +154,8 @@ wrong, **Pause 30 min** or **Filter OFF** puts everything back immediately.
   reopened LobbyLock) or more than 3 days old, the datacenter goes back to the region rule until a COD server check
   measures it again. COD's checks are irregular and don't always include every datacenter, so this can take a whole
   session or longer; until then COD may put you on it. The new result replaces the old ones; if it is still too slow,
-  it is blocked again. Its panel says "Re-testing". Farther datacenters stay blocked.
+  it is blocked again. Its panel says "Re-testing". Farther datacenters stay blocked. (The ping shown is the median of
+  that datacenter's recent checks.)
 - A server-list update that would remove a COD datacenter (or more than half of its addresses) is refused and the
   current list is kept.
 - **Test:** exit LobbyLock (tray → Exit) and open it again. A datacenter that was blocked by a small margin should show
