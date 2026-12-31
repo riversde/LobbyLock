@@ -85,6 +85,33 @@ const fs = require("fs");
   await page.waitForTimeout(300);
   check("ui: Esc closes drawer", await page.evaluate(() => !document.querySelector("#drawer").classList.contains("show")));
 
+  // v0.2.9 re-test: an old result just over the limit is allowed and explained; the slider preview mirrors the rule
+  const rt = await page.evaluate(() => {
+    const skip = new Set(window.LL_SENT.filter((x) => x.cmd === "setOverride").map((x) => x.key));
+    if (window.LL_MOCK_STATE.match) skip.add(window.LL_MOCK_STATE.match.key);
+    const r = window.LL_MOCK_STATE.regions.find((x) => x.ms !== null && x.override === "auto" && x.continent === "NA" && !skip.has(x.key));
+    // the limit in use now (an earlier step moved the slider), not the initial one
+    return { key: r.key, limit: Number(document.querySelector("#pingSlider").value), margin: window.LL_MOCK_STATE.settings.retestMarginMs };
+  });
+  await page.evaluate((a) => window.LL_MOCK.makeStale(a.key, a.limit + 10), rt);
+  await page.waitForTimeout(200);
+  const rowSel = (k) => `.rrow[data-key="${k}"] .sdot`;
+  const dotStatus = async () => page.evaluate((sel) => { const d = document.querySelector(sel); return d ? [...d.classList].find((c) => ["allowed", "blocked", "deferred", "unmeasured"].includes(c)) : "missing"; }, rowSel(rt.key));
+  const s1 = await dotStatus();
+  await page.click(`.rrow[data-key="${rt.key}"]`);
+  await page.waitForTimeout(400);
+  const drawerTxt = await page.evaluate(() => document.querySelector("#drawer").textContent);
+  check("ui: re-test region allowed and explained", s1 === "allowed" && drawerTxt.includes("Re-testing") && rt.margin === 25, JSON.stringify({ s1, rt, d: drawerTxt.slice(0, 80) }));
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(300);
+  const drag = async (v) => { await page.evaluate((x) => { const s = document.querySelector("#pingSlider"); s.value = x; s.dispatchEvent(new Event("input")); }, v); await page.waitForTimeout(100); return dotStatus(); };
+  const inMargin = await drag(rt.limit - 5);      // result = limit+10 -> 15 over the new limit: still re-tested
+  const outMargin = await drag(rt.limit - 20);    // 30 over: outside the 25 ms margin -> blocked
+  const under = await drag(rt.limit + 15);        // under the limit: allowed on latency
+  await page.evaluate((v) => { const s = document.querySelector("#pingSlider"); s.value = v; s.dispatchEvent(new Event("input")); s.dispatchEvent(new Event("change")); }, rt.limit);
+  await page.waitForTimeout(250);
+  check("ui: slider preview follows the re-test margin", inMargin === "allowed" && outMargin === "blocked" && under === "allowed", JSON.stringify({ inMargin, outMargin, under }));
+
   // map dot tooltip + click
   const dot = await page.$(".dc.allowed");
   await dot.hover();

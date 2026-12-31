@@ -10,8 +10,9 @@
       let st, reason;
       if (r.override === "allow") { st = "allowed"; reason = "override"; }
       else if (r.override === "block") { st = "blocked"; reason = "override"; }
-      else if (S.settings.useLatency && r.ms !== null) { st = r.ms >= S.settings.threshold ? "blocked" : "allowed"; reason = "latency"; }
+      else if (S.settings.useLatency && r.ms !== null && !(r.stale && r.ms >= S.settings.threshold && r.ms < S.settings.threshold + (S.settings.retestMarginMs || 0))) { st = r.ms >= S.settings.threshold ? "blocked" : "allowed"; reason = "latency"; }
       else if (!keeps(S.settings.preset, r.continent)) { st = "blocked"; reason = "preset"; }
+      else if (S.settings.useLatency && r.ms !== null) { st = "allowed"; reason = "retest"; }
       else if (r.ms !== null) { st = "allowed"; reason = "latency"; }
       else { st = "unmeasured"; reason = "none"; }
       if (st === "blocked" && S.match && S.match.key === r.key) { st = "deferred"; reason = "match"; }
@@ -59,6 +60,8 @@
     },
     sweep: () => { S.sweeps.count++; S.sweeps.last = { time: new Date().toISOString(), probed: 62, replied: 17, unknown: 0 }; log("sweep", { probed: 62, replied: 17, best: "Miami", bestMs: 51.2 }); emit(); },
     endMatch: () => { S.match = null; replan(); emit(); },
+    // v0.2.9: make one region's result old and just over the limit (re-test rule)
+    makeStale: (key, ms) => { const r = S.regions.find((x) => x.key === key); r.stale = true; r.ms = ms; r.recent = [ms, ms, ms]; replan(); emit(); },
     fresh: () => { S.app.onboarded = false; S.regions.forEach((r) => { r.ms = null; r.recent = []; }); S.match = null; S.history = []; S.sweeps = { count: 0, last: null }; S.game.running = true; replan(); emit(); },
   };
   replan();

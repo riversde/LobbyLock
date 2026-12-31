@@ -1,4 +1,4 @@
-# LobbyLock — v0.2.8 (beta)
+# LobbyLock — v0.2.9 (beta)
 
 ![platform](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6)
 
@@ -41,6 +41,11 @@ Taken in demo mode (`LobbyLock.exe --demo`), which shows simulated traffic and n
    **region rule** (None / North America / Americas / Europe); the region rule also blocks datacenters COD
    has not used on your PC yet (any provider region outside the chosen continents), so new ones are blocked
    from the first scan. You can force any datacenter to *Always allow* or *Always block*.
+   **Re-test:** a blocked datacenter can't be measured (Windows drops COD's ping to it), so its last result would
+   never change. If that result is less than 25 ms over your Max ping and it is from an earlier LobbyLock session
+   (LobbyLock was closed and opened again) or more than 3 days old, the datacenter is set back to the region rule
+   until COD's next server check measures it again; if it is still too slow, it is blocked again. Until then COD
+   may put you on it. Farther datacenters stay blocked.
 3. **Block.** Outbound **UDP only**, **only for the game's .exe** (or UDP ports 3074–3076 until the game
    has been seen once), to the official IP ranges of the far datacenters (Vultr geofeed, Google Cloud
    `cloud.json`, Azure Service Tags). Logins, store, voice, Battle.net/Steam and every other app are not
@@ -64,6 +69,8 @@ Safety rules built in:
   before any change leaves the existing rules untouched. Either way you get a notification and an Activity entry.
 - Activision's own services (Demonware) and your ISP are never in the block list (they are not in any
   cloud-provider range).
+- A server-list update that would remove a COD datacenter, or more than half of its addresses, is refused and the
+  current list is kept (a provider feed glitch would otherwise quietly stop blocking it).
 - **Pause 30 min** (button or tray) if matchmaking ever gets slow. **Filter OFF** removes every rule.
 - Rules stay active when the window is closed (it keeps running in the tray). When you **Exit** (tray,
   Windows sign-out/shutdown or Task Manager "End task"), the setting **When LobbyLock exits** (⋯ menu)

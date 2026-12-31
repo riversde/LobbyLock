@@ -92,6 +92,35 @@ namespace LobbyLock.Core
         public bool Hidden { get; init; }
     }
 
+    /// <summary>
+    /// When a ping result is old enough to be measured again (v0.2.9). A blocked region is never measured while it is
+    /// blocked (the firewall drops COD's ping before the packet monitor sees it), so its last result would otherwise stay
+    /// forever. A region blocked on latency whose last result is close to the limit is re-tested when its result is
+    /// older than this LobbyLock session (the app was closed and opened again) or older than <see cref="StaleDays"/>.
+    /// Re-testing means the latency result is set aside and the region rule decides until COD measures it again.
+    /// </summary>
+    public sealed class Freshness
+    {
+        /// <summary>A result older than this is re-tested even while LobbyLock keeps running.</summary>
+        public const int StaleDays = 3;
+        /// <summary>Only regions whose last result is below limit + this margin are re-tested; far regions stay blocked.</summary>
+        public const int RetestMarginMs = 25;
+
+        public DateTime NowUtc { get; }
+        /// <summary>Start of this LobbyLock session: results from an earlier session are re-tested.</summary>
+        public DateTime SessionStartUtc { get; }
+
+        public Freshness(DateTime nowUtc, DateTime sessionStartUtc) { NowUtc = nowUtc; SessionStartUtc = sessionStartUtc; }
+
+        /// <summary>True when the region's last measurement is from an earlier session or older than StaleDays.</summary>
+        public bool IsStale(RegionStat st) =>
+            st.LastSeenUtc is not DateTime seen || seen < SessionStartUtc || NowUtc - seen > TimeSpan.FromDays(StaleDays);
+
+        /// <summary>A region over the limit, but close to it, with an old result: set its result aside and re-test it.</summary>
+        public bool Retests(RegionStat st, double median, int thresholdMs) =>
+            median >= thresholdMs && median < thresholdMs + RetestMarginMs && IsStale(st);
+    }
+
     public sealed class BlockPlan
     {
         public List<RegionDecision> Decisions { get; } = new();
@@ -125,12 +154,14 @@ namespace LobbyLock.Core
         /// <param name="protectIp">Server the game is exchanging gameplay traffic with right now (0/null = none).
         /// Its region is deferred AND the address itself is carved out of every blocked range, so no feed change,
         /// key remap or overlapping prefix can cut the current game (review v0.1.3, blocker).</param>
-        public static BlockPlan Build(RegionDb db, IEnumerable<RegionStat> statList, Settings s, uint? protectIp) =>
-            BuildProtecting(db, statList, s, protectIp is uint ip && ip != 0 ? new[] { ip } : Array.Empty<uint>());
+        public static BlockPlan Build(RegionDb db, IEnumerable<RegionStat> statList, Settings s, uint? protectIp, Freshness? fresh = null) =>
+            BuildProtecting(db, statList, s, protectIp is uint ip && ip != 0 ? new[] { ip } : Array.Empty<uint>(), fresh);
 
         /// <param name="protectIps">Every server that must stay reachable now: the match server and any server with recent
         /// gameplay traffic. Each one's region is deferred and each address is carved out of every blocked range.</param>
-        public static BlockPlan BuildProtecting(RegionDb db, IEnumerable<RegionStat> statList, Settings s, IReadOnlyCollection<uint> protectIps)
+        /// <param name="fresh">Re-test rule for old results (null = every result counts, whatever its age).</param>
+        public static BlockPlan BuildProtecting(RegionDb db, IEnumerable<RegionStat> statList, Settings s, IReadOnlyCollection<uint> protectIps,
+                                                Freshness? fresh = null)
         {
             var stats = statList.ToDictionary(x => x.Key, StringComparer.Ordinal);
             var protect = protectIps.Where(ip => ip != 0).Distinct().ToList();
@@ -148,12 +179,15 @@ namespace LobbyLock.Core
                 string reason;
                 if (ov == OverrideModes.Allow) { status = RegionStatus.Allowed; reason = "override"; }
                 else if (ov == OverrideModes.Block) { status = RegionStatus.Blocked; reason = "override"; }
-                else if (s.UseLatency && st?.Median is double med)
+                else if (s.UseLatency && st?.Median is double med && !(fresh != null && fresh.Retests(st, med, s.ThresholdMs)))
                 {
                     status = med >= s.ThresholdMs ? RegionStatus.Blocked : RegionStatus.Allowed;
                     reason = "latency";
                 }
                 else if (!Presets.Keeps(s.Preset, r.Continent)) { status = RegionStatus.Blocked; reason = "preset"; }
+                // old result just over the limit: allowed until COD measures it again (the region rule still applies above)
+                else if (s.UseLatency && st?.Median != null && fresh != null && fresh.Retests(st, st.Median.Value, s.ThresholdMs))
+                { status = RegionStatus.Allowed; reason = "retest"; }
                 else if (st?.Median != null) { status = RegionStatus.Allowed; reason = "latency"; }
                 else { status = RegionStatus.Unmeasured; reason = "none"; }
 

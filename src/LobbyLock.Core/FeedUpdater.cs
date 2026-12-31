@@ -110,6 +110,49 @@ namespace LobbyLock.Core
             if (outDoc.Regions.Count < 20) throw new InvalidDataException("Downloaded feeds produced too few regions (" + outDoc.Regions.Count + ").");
             return outDoc;
         }
+
+        /// <summary>A COD region may not lose more than this share of its addresses in one update.</summary>
+        public const double MaxCodShrink = 0.5;
+
+        /// <summary>
+        /// Sanity check of a downloaded list against the one in use (v0.2.9). A provider feed glitch that drops a COD
+        /// region, or most of its addresses, would otherwise quietly stop blocking it (fails open). Returns null when the
+        /// new list is acceptable, else the reason it is refused (the current list then stays in use).
+        /// </summary>
+        public static string? CheckAgainst(RegionDb current, RegionDbDocument next)
+        {
+            var byKey = new Dictionary<string, Region>(StringComparer.Ordinal);
+            foreach (var r in next.Regions) byKey.TryAdd(r.Key, r);
+            var problems = new List<string>();
+            foreach (var old in current.Regions.Where(r => r.Cod).OrderBy(r => r.Key, StringComparer.Ordinal))
+            {
+                ulong before = AddressCount(old.Prefixes);
+                if (before == 0) continue;   // nothing to lose
+                if (!byKey.TryGetValue(old.Key, out var now)) { problems.Add($"{old.Key} missing"); continue; }
+                ulong after = AddressCount(now.Prefixes);
+                if (after < before * (1 - MaxCodShrink)) problems.Add($"{old.Key} {before} -> {after} addresses");
+            }
+            return problems.Count == 0 ? null : "COD server ranges would shrink: " + string.Join(", ", problems);
+        }
+
+        /// <summary>Addresses covered by a prefix list (overlaps counted once).</summary>
+        public static ulong AddressCount(IEnumerable<string> prefixes)
+        {
+            var ranges = new List<(uint S, uint E)>();
+            foreach (var p in prefixes)
+                if (IpV4.TryParseCidr(p, out var s, out var e)) ranges.Add((s, e));
+            ranges.Sort((a, b) => a.S.CompareTo(b.S));
+            ulong total = 0;
+            long curS = -1, curE = -1;
+            foreach (var (s, e) in ranges)
+            {
+                if (curS >= 0 && s <= curE + 1) { if (e > curE) curE = e; continue; }
+                if (curS >= 0) total += (ulong)(curE - curS + 1);
+                curS = s; curE = e;
+            }
+            if (curS >= 0) total += (ulong)(curE - curS + 1);
+            return total;
+        }
     }
 
     public static class Continents

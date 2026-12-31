@@ -6,8 +6,8 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <RootNamespace>LobbyLock.Core</RootNamespace>
     <AssemblyName>LobbyLock.Core</AssemblyName>
-    <Version>0.2.8</Version>
-    <FileVersion>0.2.8.0</FileVersion>
+    <Version>0.2.9</Version>
+    <FileVersion>0.2.9.0</FileVersion>
     <Authors>LobbyLock</Authors>
     <Company>LobbyLock</Company>
     <Product>LobbyLock</Product>

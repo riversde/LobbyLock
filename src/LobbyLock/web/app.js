@@ -80,7 +80,9 @@
     if (r.status === "deferred") return "deferred";
     if (r.override === "allow") return "allowed";
     if (r.override === "block") return "blocked";
-    if (S.settings.useLatency && r.ms !== null) return r.ms >= limit ? "blocked" : "allowed";
+    // v0.2.9 re-test rule (host: Freshness.Retests): an old result just over the limit is set aside
+    const retest = S.settings.useLatency && r.ms !== null && r.stale && r.ms >= limit && r.ms < limit + (S.settings.retestMarginMs || 0);
+    if (S.settings.useLatency && r.ms !== null && !retest) return r.ms >= limit ? "blocked" : "allowed";
     if (!presetKeeps(S.settings.preset, r.continent)) return "blocked";
     if (r.ms !== null) return "allowed";
     return "unmeasured";
@@ -419,7 +421,7 @@
   }
 
   const ICON = { start: "🚀", prevCrashed: "💥", prevUnknown: "🛑", prevUnknownRestart: "🔌", rulesAppliedUnverified: "⚠️", sweep: "📡", matchStart: "🎮", matchEnd: "🏁", rulesApplied: "🛡️", rulesRemoved: "🧹", rulesRemovedUnverified: "⚠️", paused: "⏸️", resumed: "▶️",
-    filterOn: "🛡️", filterOff: "⭕", feedsUpdating: "⏳", feedsUpdated: "🗺️", feedsFailed: "⚠️", firewallError: "⚠️", captureError: "⚠️",
+    filterOn: "🛡️", filterOff: "⭕", feedsUpdating: "⏳", feedsUpdated: "🗺️", feedsFailed: "⚠️", feedsRefused: "🛡️", firewallError: "⚠️", captureError: "⚠️",
     gameFound: "✅", gameLost: "💤", statsReset: "🧽", feedbackSaved: "📦" };
   function logText(e) {
     const a = Object.assign({}, e.args);
@@ -465,7 +467,8 @@
     if (!r) { closeDrawer(); return; }
     const st = r.status;
     const reason = { latency: t("reasonLatency", { ms: round(r.ms), limit: S.settings.threshold }), override: t("reasonOverride"),
-      preset: t("reasonPreset", { preset: presetName(S.settings.preset) }), none: r.silent > 0 ? t("reasonSilent") : t("reasonNone"), match: t("reasonMatch") }[r.reason] || "";
+      preset: t("reasonPreset", { preset: presetName(S.settings.preset) }), none: r.silent > 0 ? t("reasonSilent") : t("reasonNone"), match: t("reasonMatch"),
+      retest: t("reasonRetest", { ms: round(r.ms), limit: S.settings.threshold }) }[r.reason] || "";
     const html = `<button class="icon-btn close" id="drawerClose">✕</button>
       <div class="muted small">${esc(r.provider)} · ${contName(r.continent)}</div>
       <h2>${esc(r.city)} <span class="cc">${esc(r.cc)}</span></h2>
@@ -613,7 +616,7 @@
     $("#toasts").appendChild(el);
     setTimeout(() => { el.classList.add("out"); setTimeout(() => el.remove(), 320); }, ms);
   }
-  const TOAST_CODES = new Set(["matchStart", "rulesApplied", "rulesRemoved", "rulesRemovedUnverified", "rulesAppliedUnverified", "feedsUpdated", "feedsFailed", "firewallError", "paused", "resumed", "statsReset"]);
+  const TOAST_CODES = new Set(["matchStart", "rulesApplied", "rulesRemoved", "rulesRemovedUnverified", "rulesAppliedUnverified", "feedsUpdated", "feedsFailed", "feedsRefused", "firewallError", "paused", "resumed", "statsReset"]);
   function toastNewLog() {
     const log = S.log || [];
     if (log.length === 0) return;

@@ -8,7 +8,7 @@ namespace LobbyLock
 {
     internal static class Program
     {
-        public const string Version = "0.2.8";
+        public const string Version = "0.2.9";
 
         [STAThread]
         private static int Main(string[] args)

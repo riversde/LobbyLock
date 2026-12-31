@@ -45,7 +45,7 @@ namespace CoreCheck
             {
                 ("ip", IpTests), ("packets", PacketTests), ("regiondb", RegionDbTests), ("engine", EngineTests),
                 ("planner", PlannerTests), ("feeds", FeedTests), ("settings", SettingsTests),
-                ("controller", ControllerTests), ("startup-hold", StartupHoldTests), ("review-v016", ReviewV016Tests), ("review-v017", ReviewV017Tests), ("exit-cause", ExitCauseTests), ("exit-heartbeat", ExitCauseHeartbeatTest), ("review-v019", ReviewV019Tests), ("issue-010", Issue010Tests), ("issue-011", Issue011Tests), ("issue-013", Issue013Tests), ("demo", DemoTests),
+                ("controller", ControllerTests), ("startup-hold", StartupHoldTests), ("review-v016", ReviewV016Tests), ("review-v017", ReviewV017Tests), ("exit-cause", ExitCauseTests), ("exit-heartbeat", ExitCauseHeartbeatTest), ("review-v019", ReviewV019Tests), ("issue-010", Issue010Tests), ("issue-011", Issue011Tests), ("issue-013", Issue013Tests), ("retest", RetestTests), ("feed-guard", FeedGuardTests), ("demo", DemoTests),
             };
             foreach (var (name, run) in sections)
             {
@@ -566,6 +566,133 @@ namespace CoreCheck
             var latOff = new Settings { UseLatency = false, Preset = Presets.Americas };
             var p5 = Planner.Build(db, stats, latOff, null);
             Check("plan: latency off uses preset only", !p5.BlockedKeys.Contains("vultr:US:Los Angeles") && p5.BlockedKeys.Contains("vultr:GB:London") && !p5.BlockedKeys.Contains("vultr:BR:Osasco"));
+        }
+
+        // ------------------------------------------------------------------ v0.2.9: re-test old results, feed guard
+        private static RegionStat Stat(string key, double ms, DateTime? seen) =>
+            new() { Key = key, Recent = new List<double> { ms, ms, ms }, Sweeps = 3, LastSeenUtc = seen };
+
+        private static void RetestTests()
+        {
+            var db = RegionDb.LoadEmbedded();
+            var start = new DateTime(2026, 12, 31, 18, 0, 0, DateTimeKind.Utc);
+            var fresh = new Freshness(start.AddMinutes(5), start);
+            const string dal = "vultr:US:Dallas", lon = "vultr:GB:London", mia = "vultr:US:Miami";
+            var s = new Settings { ThresholdMs = 75, Preset = Presets.NorthAmerica };
+            RegionDecision D(BlockPlan p, string k) => p.Decisions.Single(d => d.Region.Key == k);
+            var before = start.AddHours(-1);
+
+            // results from an earlier session, just over the limit: re-tested (allowed until COD measures again)
+            var stats = new List<RegionStat> { Stat(dal, 80, before), Stat(lon, 150, before), Stat(mia, 45, before) };
+            var p = Planner.Build(db, stats, s, null, fresh);
+            Check("retest: old result just over the limit is re-tested", D(p, dal).Status == RegionStatus.Allowed && D(p, dal).Reason == "retest"
+                  && !p.BlockedKeys.Contains(dal));
+            Check("retest: without the rule the old result still blocks (null = v0.2.8 behaviour)",
+                  Planner.Build(db, stats, s, null).BlockedKeys.Contains(dal));
+            Check("retest: far region stays blocked (outside the margin)", D(p, lon).Status == RegionStatus.Blocked && p.BlockedKeys.Contains(lon));
+            Check("retest: region under the limit stays allowed on latency", D(p, mia).Status == RegionStatus.Allowed && D(p, mia).Reason == "latency");
+            // the far region would also be blocked by latency alone with the region rule off
+            var sNone = new Settings { ThresholdMs = 75 };
+            var pNone = Planner.Build(db, stats, sNone, null, fresh);
+            Check("retest: margin keeps far regions blocked with the region rule off", D(pNone, lon).Status == RegionStatus.Blocked && D(pNone, lon).Reason == "latency"
+                  && D(pNone, dal).Reason == "retest");
+
+            // measured in THIS session: the result counts
+            var pNow = Planner.Build(db, new List<RegionStat> { Stat(dal, 80, start.AddMinutes(1)) }, s, null, fresh);
+            Check("retest: a result from this session blocks", pNow.BlockedKeys.Contains(dal) && D(pNow, dal).Reason == "latency");
+            // exactly at the session start counts as this session
+            Check("retest: result at the session start counts as this session",
+                  Planner.Build(db, new List<RegionStat> { Stat(dal, 80, start) }, s, null, fresh).BlockedKeys.Contains(dal));
+
+            // margin boundaries: limit + 25 is outside, just below it is inside; the limit itself is inside
+            Check("retest: limit + margin is not re-tested", Planner.Build(db, new List<RegionStat> { Stat(dal, 75 + Freshness.RetestMarginMs, before) }, s, null, fresh).BlockedKeys.Contains(dal));
+            Check("retest: just under limit + margin is re-tested", !Planner.Build(db, new List<RegionStat> { Stat(dal, 75 + Freshness.RetestMarginMs - 0.1, before) }, s, null, fresh).BlockedKeys.Contains(dal));
+            Check("retest: exactly at the limit is re-tested", !Planner.Build(db, new List<RegionStat> { Stat(dal, 75, before) }, s, null, fresh).BlockedKeys.Contains(dal));
+
+            // age: in this session but older than StaleDays (LobbyLock kept running)
+            var longRun = new Freshness(start.AddDays(Freshness.StaleDays).AddMinutes(2), start);
+            Check("retest: result older than 3 days is re-tested while running",
+                  !Planner.Build(db, new List<RegionStat> { Stat(dal, 80, start.AddMinutes(1)) }, s, null, longRun).BlockedKeys.Contains(dal));
+            Check("retest: result just under 3 days old still counts",
+                  Planner.Build(db, new List<RegionStat> { Stat(dal, 80, start.AddMinutes(3)) }, s, null, longRun).BlockedKeys.Contains(dal));
+            Check("retest: no time recorded counts as old", !Planner.Build(db, new List<RegionStat> { Stat(dal, 80, null) }, s, null, fresh).BlockedKeys.Contains(dal));
+
+            // the region rule still applies: an old near-limit result outside the chosen continents stays blocked
+            var sEu = new Settings { ThresholdMs = 75, Preset = Presets.Europe };
+            var pEu = Planner.Build(db, new List<RegionStat> { Stat(dal, 80, before) }, sEu, null, fresh);
+            Check("retest: region rule still blocks outside its continents", pEu.BlockedKeys.Contains(dal) && D(pEu, dal).Reason == "preset");
+            // overrides and latency-off are unchanged
+            var sOv = new Settings { ThresholdMs = 75 }; sOv.Overrides[dal] = OverrideModes.Block;
+            Check("retest: Always block beats the re-test", Planner.Build(db, new List<RegionStat> { Stat(dal, 80, before) }, sOv, null, fresh).BlockedKeys.Contains(dal));
+            var sOff = new Settings { ThresholdMs = 75, UseLatency = false, Preset = Presets.NorthAmerica };
+            Check("retest: latency off is unchanged", Planner.Build(db, stats, sOff, null, fresh).Fingerprint == Planner.Build(db, stats, sOff, null).Fingerprint);
+            // nothing old and near the limit: same plan as before (no accidental coupling)
+            var freshStats = new List<RegionStat> { Stat(dal, 80, start.AddMinutes(2)), Stat(lon, 150, before), Stat(mia, 45, before) };
+            Check("retest: plan identical when no result qualifies", Planner.Build(db, freshStats, s, null, fresh).Fingerprint == Planner.Build(db, freshStats, s, null).Fingerprint);
+
+            // ---- controller: opening LobbyLock again re-tests; a result that ages while running is re-tested too
+            uint dalIp = db.Get(dal)!.Ranges[0].Start + 10, lonIp = db.Get(lon)!.Ranges[0].Start + 10;
+            (AppController C, MemoryFirewall Fw, Func<long> Clock, Action<int> Run, Action<TimeSpan> Shift) Make(DateTime seen, DateTime now0)
+            {
+                var dir = TempDir();
+                var st = new PersistedState { CleanExit = true };
+                st.Settings.FilterOn = true; st.Settings.ThresholdMs = 75; st.Settings.Preset = Presets.NorthAmerica; st.Settings.Onboarded = true;
+                st.Stats.Add(Stat(dal, 80, seen)); st.Stats.Add(Stat(lon, 150, seen));
+                new Store(dir).Save(st);
+                long clock = 0; var now = now0;
+                var fw = new MemoryFirewall();
+                var c = new AppController(dir, fw, new FakeDetector(), "0.2.9-test", clockMs: () => clock, utcNow: () => now, db: db);
+                c.Start();
+                c.SetCaptureStatus(true, null);
+                void Run(int secs) { for (int i = 0; i < secs; i++) { clock += 1000; now = now.AddSeconds(1); c.Tick(); } }
+                return (c, fw, () => clock, Run, d => now = now.Add(d));
+            }
+            var t0 = new DateTime(2026, 12, 31, 20, 0, 0, DateTimeKind.Utc);
+            var a = Make(t0.AddHours(-3), t0);   // measured in the previous session
+            a.Run(20);
+            var js = JsonDocument.Parse(a.C.BuildStateJson()).RootElement;
+            var dj = js.GetProperty("regions").EnumerateArray().Single(r => r.GetProperty("key").GetString() == dal);
+            Check("retest ctl: reopened LobbyLock re-tests the near-limit region", !a.Fw.Blocks(dalIp) && a.Fw.Blocks(lonIp) && a.Fw.Chunks.Count > 0,
+                  $"dal {a.Fw.Blocks(dalIp)} lon {a.Fw.Blocks(lonIp)}");
+            Check("retest ctl: state carries reason, stale flag and margin", dj.GetProperty("reason").GetString() == "retest" && dj.GetProperty("stale").GetBoolean()
+                  && js.GetProperty("settings").GetProperty("retestMarginMs").GetInt32() == Freshness.RetestMarginMs);
+
+            var b = Make(t0.AddMinutes(1), t0);  // measured in this session (clock skew: seen after start)
+            b.Run(20);
+            Check("retest ctl: a result from this session keeps blocking", b.Fw.Blocks(dalIp) && b.Fw.Blocks(lonIp));
+            int applies = b.Fw.ApplyCount;
+            b.Run(70);
+            Check("retest ctl: nothing re-planned while the result is fresh", b.Fw.ApplyCount == applies && b.Fw.Blocks(dalIp));
+            b.Shift(TimeSpan.FromDays(Freshness.StaleDays));
+            b.Run(Freshness.StaleDays > 0 ? AppController.FreshnessCheckEveryMs / 1000 + 2 : 1);
+            Check("retest ctl: a result that ages past 3 days while running is re-tested", !b.Fw.Blocks(dalIp) && b.Fw.Blocks(lonIp) && b.Fw.ApplyCount > applies);
+        }
+
+        private static void FeedGuardTests()
+        {
+            RegionDbDocument Doc(params (string Key, bool Cod, string[] Prefixes)[] rs)
+            {
+                var d = new RegionDbDocument { Generated = "t" };
+                foreach (var (k, cod, px) in rs) d.Regions.Add(new Region { Key = k, Cod = cod, Prefixes = px.ToList() });
+                return d;
+            }
+            var cur = new RegionDb(Doc(("vultr:US:Miami", true, new[] { "45.77.160.0/22", "66.42.64.0/24" }), ("azure:x", false, new[] { "20.0.0.0/16" })), "cur");
+            Check("feed guard: same list accepted", FeedUpdater.CheckAgainst(cur, Doc(("vultr:US:Miami", true, new[] { "45.77.160.0/22", "66.42.64.0/24" }))) == null);
+            var miss = FeedUpdater.CheckAgainst(cur, Doc(("azure:x", false, new[] { "20.0.0.0/16" })));
+            Check("feed guard: missing COD region refused", miss != null && miss.Contains("vultr:US:Miami missing"), miss ?? "null");
+            Check("feed guard: COD region shrunk under half refused", FeedUpdater.CheckAgainst(cur, Doc(("vultr:US:Miami", true, new[] { "45.77.160.0/24" }))) != null);
+            Check("feed guard: COD region at exactly half accepted", FeedUpdater.CheckAgainst(cur, Doc(("vultr:US:Miami", true, new[] { "45.77.160.0/23", "66.42.64.0/25" }))) == null);
+            Check("feed guard: non-COD region may disappear", FeedUpdater.CheckAgainst(cur, Doc(("vultr:US:Miami", true, new[] { "45.77.160.0/22", "66.42.64.0/24" }))) == null);
+            Check("feed guard: growth accepted", FeedUpdater.CheckAgainst(cur, Doc(("vultr:US:Miami", true, new[] { "45.77.160.0/21" }))) == null);
+            Check("feed guard: overlapping prefixes counted once", FeedUpdater.AddressCount(new[] { "10.0.0.0/24", "10.0.0.0/25", "10.0.1.0/24" }) == 512
+                  && FeedUpdater.AddressCount(new[] { "bad", "1.2.3.4/32" }) == 1 && FeedUpdater.AddressCount(Array.Empty<string>()) == 0);
+            // padded-out list (overlaps) cannot hide a shrink
+            Check("feed guard: overlapping copies cannot hide a shrink", FeedUpdater.CheckAgainst(cur, Doc(("vultr:US:Miami", true, new[] { "45.77.160.0/24", "45.77.160.0/25", "45.77.160.128/25" }))) != null);
+            // the real embedded list passes against itself
+            var emb = RegionDb.LoadEmbedded();
+            var same = new RegionDbDocument { Generated = "t" };
+            foreach (var r in emb.Regions) same.Regions.Add(new Region { Key = r.Key, Cod = r.Cod, Prefixes = r.Prefixes.ToList() });
+            Check("feed guard: embedded list accepted against itself", FeedUpdater.CheckAgainst(emb, same) == null);
         }
 
         private static void FeedTests()

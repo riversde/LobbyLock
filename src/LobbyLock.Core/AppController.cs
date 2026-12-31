@@ -102,6 +102,7 @@ namespace LobbyLock.Core
             Demo = demo;
             _clock = clockMs ?? (() => Environment.TickCount64);
             _utcNow = utcNow ?? (() => DateTime.UtcNow);
+            _sessionStartUtc = _utcNow();
             _store = new Store(dataDir);
             _log = new FileLog(_store.LogDir);
             _state = _store.Load(_log.Write);
@@ -118,7 +119,7 @@ namespace LobbyLock.Core
             _engine.LoadState(_state.Stats, _state.History);
             _engine.Event += OnEngineEvent;
             if (demo) _demo = new DemoTraffic(regionDb, startMs: _clock());
-            _lastSave = _lastDemo = _clock();
+            _lastSave = _lastDemo = _lastFreshnessCheck = _clock();
         }
 
         public string Version { get; }
@@ -380,6 +381,14 @@ namespace LobbyLock.Core
                 _log.Write("Pause ended; block rules re-enabled");
                 Reconcile("pause ended");
             }
+            // v0.2.9: a result that grows older than Freshness.StaleDays while LobbyLock keeps running is re-tested too;
+            // nothing else would re-plan, because no sweep can measure a blocked region
+            if (now - _lastFreshnessCheck >= FreshnessCheckEveryMs)
+            {
+                _lastFreshnessCheck = now;
+                if (_plan != null && Settings.FilterOn && BuildPlan().Fingerprint != _plan.Fingerprint)
+                    Reconcile("old measurements expired");
+            }
             if (_dirtyAt >= 0 && now - _dirtyAt >= DebounceMs)
             {
                 _dirtyAt = -1;
@@ -587,13 +596,25 @@ namespace LobbyLock.Core
 
         public RuleScope CurrentScope() => new() { ProgramPath = Settings.GameExePath };
 
+        /// <summary>v0.2.9: start of this LobbyLock session. Latency results from before it are re-tested when they are just
+        /// over the limit (see <see cref="Freshness"/>): opening LobbyLock again measures those regions again.</summary>
+        private readonly DateTime _sessionStartUtc;
+        /// <summary>How often a running LobbyLock checks whether a result has become old enough to re-test.</summary>
+        public const int FreshnessCheckEveryMs = 60000;
+        private long _lastFreshnessCheck;
+
+        internal Freshness CurrentFreshness() => new(_utcNow(), _sessionStartUtc);
+
+        private BlockPlan BuildPlan() =>
+            Planner.BuildProtecting(_engine.Db, _engine.GetStats(), Settings, ProtectedIps(), CurrentFreshness());
+
         private void MarkDirty(long now) => _dirtyAt = now;
 
         /// <summary>Make Windows Firewall match the plan. Cheap when nothing changed.</summary>
         public void Reconcile(string why, bool force = false)
         {
             var match = _engine.CurrentMatch;
-            _plan = Planner.BuildProtecting(_engine.Db, _engine.GetStats(), Settings, ProtectedIps());
+            _plan = BuildPlan();
             try
             {
                 if (!Settings.FilterOn)
@@ -662,7 +683,7 @@ namespace LobbyLock.Core
                         catch (FirewallRetryException rex) when (attempt < MaxProtectionRetries)
                         {
                             _log.Write($"Rule update restarted ({why}): {rex.Message} Re-planning with the current protected servers");
-                            _plan = Planner.BuildProtecting(_engine.Db, _engine.GetStats(), Settings, ProtectedIps());
+                            _plan = BuildPlan();
                         }
                         catch (FirewallRetryException rex)
                         {
@@ -732,6 +753,14 @@ namespace LobbyLock.Core
                 try
                 {
                     var doc = await FeedUpdater.DownloadAsync(meta, CancellationToken.None).ConfigureAwait(false);
+                    // v0.2.9: a list that would drop a COD region, or most of its addresses, is refused (it would quietly
+                    // stop blocking it); the list in use and its cache stay unchanged
+                    if (FeedUpdater.CheckAgainst(meta, doc) is string refused)
+                    {
+                        _log.Write("Server list update refused, current list kept: " + refused);
+                        AddUi("feedsRefused");
+                        return;
+                    }
                     RegionDb.WriteDocument(doc, _store.FeedCachePath);
                     var db = new RegionDb(doc, "downloaded");
                     Interlocked.Exchange(ref _pendingDb, db);
@@ -1048,11 +1077,12 @@ namespace LobbyLock.Core
 
         public string BuildStateJson()
         {
-            var plan = _plan ?? Planner.BuildProtecting(_engine.Db, _engine.GetStats(), Settings, ProtectedIps());
+            var plan = _plan ?? BuildPlan();
             var s = Settings;
             var match = _engine.ConfirmedMatch;
             bool paused = s.PauseUntilUtc is DateTime u && _utcNow() < u;
             var visible = plan.Decisions.Where(d => !d.Hidden).ToList();
+            var fresh = CurrentFreshness();
             var regions = visible.Select(d => new
             {
                 key = d.Region.Key, provider = d.Region.Provider, city = d.Region.City, cc = d.Region.Cc,
@@ -1060,6 +1090,7 @@ namespace LobbyLock.Core
                 ms = d.Stat?.Median, best = d.Stat?.Best, recent = d.Stat?.Recent ?? new List<double>(),
                 sweeps = d.Stat?.Sweeps ?? 0, silent = d.Stat?.SilentSweeps ?? 0, lastSeen = d.Stat?.LastSeenUtc,
                 status = d.Status.ToString().ToLowerInvariant(), reason = d.Reason, @override = d.Override,
+                stale = d.Stat != null && fresh.IsStale(d.Stat),   // v0.2.9: slider preview mirrors the re-test rule
             }).OrderBy(r => r.ms ?? 10000).ThenBy(r => r.city).ToList();
             List<UiLogEntry> log;
             lock (_uiLog) log = _uiLog.Take(60).ToList();
@@ -1089,7 +1120,7 @@ namespace LobbyLock.Core
                     pauseUntil = paused ? s.PauseUntilUtc : null, appliedRegions = _appliedRegions, appliedRanges = _appliedRanges,
                     lastApply = _lastApplyUtc, scope = s.GameExePath != null ? "program" : "ports",
                 },
-                settings = new { threshold = s.ThresholdMs, useLatency = s.UseLatency, preset = s.Preset, onExit = s.OnExit },
+                settings = new { threshold = s.ThresholdMs, useLatency = s.UseLatency, preset = s.Preset, onExit = s.OnExit, retestMarginMs = Freshness.RetestMarginMs },
                 counts = new
                 {
                     allowed = visible.Count(d => d.Status == RegionStatus.Allowed),
