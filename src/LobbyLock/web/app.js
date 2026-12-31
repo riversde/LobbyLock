@@ -199,9 +199,18 @@
         title = t("waitingMatch");
         sub = S.sweeps.last ? t("waitingMatchSub", { ago: ago(S.sweeps.last.time), replied: S.sweeps.last.replied, probed: S.sweeps.last.probed }) : t("waitingFirstScan");
       }
-      html = `<div class="radar-wrap"><div class="radar"></div></div><div class="card-title" style="position:relative">${t("server")}</div>
+      // #1 review: the radar node is kept, so its short spin is not restarted whenever the "ago" text changes
+      const body = `<div class="card-title" style="position:relative">${t("server")}</div>
         <div class="waiting-title">${title}</div><div class="waiting-sub">${sub}</div>`;
+      if (el.dataset.mode !== "wait") {
+        el.innerHTML = `<div class="radar-wrap"><div class="radar"></div></div><div class="wait-body" style="position:relative"></div>`;
+        el.dataset.mode = "wait"; el.dataset.html = "";
+      }
+      const wb = $(".wait-body", el);
+      if (wb.dataset.html !== body) { wb.innerHTML = body; wb.dataset.html = body; }
+      return;
     }
+    el.dataset.mode = "match";
     if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; }
   }
 
@@ -325,9 +334,10 @@
 
   function renderMatchOnMap() {
     const layer = $("#matchLayer");
-    if (!S.match || !S.match.key) { layer.innerHTML = ""; return; }
+    // #1 review: clearing also forgets the cached html, so a later match at the same datacenter is drawn again
+    if (!S.match || !S.match.key) { layer.innerHTML = ""; layer.dataset.html = ""; return; }
     const g = dotEls.get(S.match.key);
-    if (!g) { layer.innerHTML = ""; return; }
+    if (!g) { layer.innerHTML = ""; layer.dataset.html = ""; return; }
     const html = `<g transform="translate(${g.dataset.x} ${g.dataset.y})"><circle class="match-ring" r="8"></circle>` +
       `<text class="match-label" x="10" y="-8">LIVE · ${esc(S.match.city)}</text></g>`;
     if (layer.dataset.html !== html) { layer.innerHTML = html; layer.dataset.html = html; }

@@ -339,10 +339,10 @@ namespace LobbyLock
         {
             bool show = Visible && WindowState != FormWindowState.Minimized;
             if (show == _webShown) return;
-            _webShown = show;
             try
             {
                 _web.Visible = show;
+                _webShown = show;   // only after the change took effect, so a failed change is retried next time
                 if (show && _webReady && _pendingState != null)
                 {
                     _web.CoreWebView2.PostWebMessageAsString(_pendingState);

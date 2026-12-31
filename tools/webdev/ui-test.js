@@ -96,6 +96,21 @@ const fs = require("fs");
   anim.bad = (cssText.match(/[^;{}]*(infinite|backdrop-filter)[^;{}]*/g) || []).map((s) => s.trim());
   anim.reduced = /@media\s*\(prefers-reduced-motion:\s*reduce\)/.test(cssText);
   check("ui: no endless animations or backdrop blur (issue #1)", anim.bad.length === 0 && anim.reduced && anim.it !== "infinite", JSON.stringify(anim));
+  // #1 review: the waiting radar is not rebuilt (and its spin restarted) when its text changes
+  const hadMatch = await page.evaluate(() => !!window.LL_DEBUG.state.match);
+  if (hadMatch) { await page.evaluate(() => window.LL_MOCK.endMatch()); await page.waitForTimeout(200); }
+  const keep = await page.evaluate(() => {
+    const S = window.LL_DEBUG.state;
+    if (S.match) return { skipped: "match" };
+    const before = document.querySelector("#cardMatch .radar");
+    const textBefore = document.querySelector("#cardMatch .wait-body").textContent;
+    S.game.running = true;
+    S.sweeps.last = { time: new Date(Date.now() - 7200000).toISOString(), replied: 3, probed: 9 };
+    window.LL_DEBUG.render();
+    const after = document.querySelector("#cardMatch .radar");
+    return { same: before !== null && before === after, changed: document.querySelector("#cardMatch .wait-body").textContent !== textBefore };
+  });
+  check("ui: waiting radar kept when its text changes (issue #1)", keep.same === true && keep.changed === true, JSON.stringify(keep));
 
   // v0.2.9 re-test: an old result just over the limit is allowed and explained; the slider preview mirrors the rule
   const rt = await page.evaluate(() => {
