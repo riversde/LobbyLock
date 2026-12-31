@@ -112,6 +112,44 @@ const fs = require("fs");
   await page.waitForTimeout(250);
   check("ui: slider preview follows the re-test margin", inMargin === "allowed" && outMargin === "blocked" && under === "allowed", JSON.stringify({ inMargin, outMargin, under }));
 
+  // review v0.2.9 R3-01: a FRESH measured region outside the region rule, with "Use measured ping" off, is blocked by
+  // the region rule and must not be described as expired (English and Spanish); expired wording only for stale results
+  const prevPreset = await page.evaluate(() => window.LL_MOCK_STATE.settings.preset);
+  const pr = await page.evaluate(() => {
+    const r = window.LL_MOCK_STATE.regions.find((x) => x.ms !== null && !x.stale && x.override === "auto" && x.continent === "EU");
+    window.LL_MOCK.send({ cmd: "setPreset", value: "na" });
+    window.LL_MOCK.send({ cmd: "setUseLatency", value: false });
+    return r.key;
+  });
+  const drawerFor = async (key) => {
+    await page.click("#contTabs button[data-tab=ALL]").catch(() => {});
+    await page.evaluate(() => { const q = document.querySelector("#regionSearch"); if (q) { q.value = ""; q.dispatchEvent(new Event("input")); } });
+    await page.waitForTimeout(150);
+    await page.click(`.rrow[data-key="${key}"]`);
+    await page.waitForTimeout(350);
+    const txt = await page.evaluate(() => document.querySelector("#drawer").textContent);
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(250);
+    return txt;
+  };
+  const offEn = await drawerFor(pr);
+  await page.click("#langSeg button[data-lang=es]");
+  await page.waitForTimeout(200);
+  const offEs = await drawerFor(pr);
+  await page.click("#langSeg button[data-lang=en]");
+  await page.waitForTimeout(200);
+  check("ui: measured ping off: region-rule reason not called expired (en + es)",
+    offEn.includes("is not used because") && !offEn.includes("earlier session") && offEs.includes("no se usa porque") && !offEs.includes("sesión anterior"),
+    JSON.stringify({ en: offEn.slice(0, 160), es: offEs.slice(0, 160) }));
+  await page.evaluate(() => window.LL_MOCK.send({ cmd: "setUseLatency", value: true }));
+  // expired and just over the limit, outside the region rule: the region rule decides (Planner: re-test -> preset)
+  await page.evaluate((a) => window.LL_MOCK.makeStale(a.k, a.ms), { k: pr, ms: rt.limit + 10 });
+  await page.waitForTimeout(200);
+  const oldEn = await drawerFor(pr);
+  check("ui: expired result decided by the region rule says so", oldEn.includes("earlier session") && !oldEn.includes("Not measured yet"), oldEn.slice(0, 160));
+  await page.evaluate((p) => window.LL_MOCK.send({ cmd: "setPreset", value: p }), prevPreset);
+  await page.waitForTimeout(150);
+
   // map dot tooltip + click
   const dot = await page.$(".dc.allowed");
   await dot.hover();

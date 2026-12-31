@@ -522,8 +522,9 @@ namespace LobbyLock.Core
                 var set = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var k in wanted)
                 {
-                    if (seenAtSnapshot != null && seenAtSnapshot.TryGetValue(k, out var seen)
-                        && _stats.TryGetValue(k, out var cur) && cur.LastSeenUtc != seen) continue;
+                    // R3: with a snapshot, a key must be in it and in the current stats with the same LastSeenUtc
+                    if (seenAtSnapshot != null && (!seenAtSnapshot.TryGetValue(k, out var seen)
+                        || !_stats.TryGetValue(k, out var cur) || cur.LastSeenUtc != seen)) continue;
                     set.Add(k);
                 }
                 _retestKeys = set;

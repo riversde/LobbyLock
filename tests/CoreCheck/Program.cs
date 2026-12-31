@@ -761,6 +761,8 @@ namespace CoreCheck
             Check("retest engine: stale snapshot does not re-arm a consumed re-test", !eSnap.IsRetesting(mia));
             eSnap.SetRetestKeys(new[] { mia }, new Dictionary<string, DateTime?> { [mia] = start.AddMinutes(9) });
             Check("retest engine: current snapshot marks it", eSnap.IsRetesting(mia));
+            eSnap.SetRetestKeys(new[] { mia, dal }, new Dictionary<string, DateTime?> { [mia] = start.AddMinutes(9) });
+            Check("retest engine: key missing from the snapshot or the stats is not marked", eSnap.IsRetesting(mia) && !eSnap.IsRetesting(dal));
             eSnap.ResetStats();
             Check("retest engine: reset clears the marks", !eSnap.IsRetesting(mia));
         }

@@ -467,8 +467,12 @@
     if (!r) { closeDrawer(); return; }
     const st = r.status;
     const reason = { latency: t("reasonLatency", { ms: round(r.ms), limit: S.settings.threshold }), override: t("reasonOverride"),
-      // review v0.2.9 R2-02: a measured region whose result expired is decided by the region rule, but it is not "unmeasured"
-      preset: r.ms !== null ? t("reasonPresetOld", { preset: presetName(S.settings.preset), ms: round(r.ms) }) : t("reasonPreset", { preset: presetName(S.settings.preset) }), none: r.silent > 0 ? t("reasonSilent") : t("reasonNone"), match: t("reasonMatch"),
+      // review v0.2.9 R2-02/R3-01: a measured region decided by the region rule is either an expired result (measured
+      // ping on) or a result that is not used (measured ping off); only an unmeasured one is "not measured yet"
+      preset: r.ms === null ? t("reasonPreset", { preset: presetName(S.settings.preset) })
+        : !S.settings.useLatency ? t("reasonPresetNoLatency", { preset: presetName(S.settings.preset), ms: round(r.ms) })
+        : r.stale ? t("reasonPresetOld", { preset: presetName(S.settings.preset), ms: round(r.ms) })
+        : t("reasonPreset", { preset: presetName(S.settings.preset) }), none: r.silent > 0 ? t("reasonSilent") : t("reasonNone"), match: t("reasonMatch"),
       retest: t("reasonRetest", { ms: round(r.ms), limit: S.settings.threshold }) }[r.reason] || "";
     const html = `<button class="icon-btn close" id="drawerClose">✕</button>
       <div class="muted small">${esc(r.provider)} · ${contName(r.continent)}</div>
