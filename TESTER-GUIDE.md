@@ -13,14 +13,15 @@ pasa, **Pausar 30 min** o **Filtro APAGADO** lo deja todo como antes al instante
 - **Medir de nuevo:** un datacenter bloqueado no se puede medir (Windows bloquea el ping de COD hacia él), así que su
   última medida no cambiaba nunca. Ahora, si esa medida pasa tu Ping máximo por menos de 25 ms y es de una sesión
   anterior (cerraste y abriste LobbyLock) o tiene más de 3 días, el datacenter vuelve a la regla de región hasta que
-  el próximo chequeo de servidores de COD lo mida otra vez; si sigue lento, se bloquea de nuevo. Mientras tanto COD
-  puede ponerte en él. En el panel del datacenter dice "Midiendo de nuevo". Los datacenters más lejanos siguen
-  bloqueados.
+  un chequeo de servidores de COD lo mida otra vez. Los chequeos de COD son irregulares y no siempre incluyen todos
+  los datacenters, así que puede tardar una sesión completa o más; mientras tanto COD puede ponerte en él. El
+  resultado nuevo reemplaza a los anteriores; si sigue lento, se bloquea de nuevo. En el panel del datacenter dice
+  "Midiendo de nuevo". Los datacenters más lejanos siguen bloqueados.
 - Si una actualización de las listas de servidores quitaría un datacenter de COD (o más de la mitad de sus
   direcciones), se rechaza y se mantiene la lista actual.
 - **Probar:** cierra LobbyLock (bandeja → Salir) y ábrelo otra vez. Un datacenter que estaba bloqueado por poco
-  debe salir permitido con "Midiendo de nuevo", y después del próximo chequeo de COD debe mostrar una medida nueva.
-  Envía el zip al terminar.
+  debe salir permitido con "Midiendo de nuevo". Después de un chequeo de COD que lo incluya (puede no pasar en todas
+  las sesiones) debe mostrar una medida nueva. Envía el zip al terminar, aunque no aparezca una medida nueva.
 
 ## Novedades en v0.2.8
 - COD ahora a veces comprueba solo algunos servidores. LobbyLock también usa esas comprobaciones parciales (al menos
@@ -149,13 +150,15 @@ wrong, **Pause 30 min** or **Filter OFF** puts everything back immediately.
 **New in v0.2.9:**
 - **Re-test:** a blocked datacenter can't be measured (Windows drops COD's ping to it), so its last result never
   changed. Now, if that result is less than 25 ms over your Max ping and it is from an earlier session (you closed and
-  reopened LobbyLock) or more than 3 days old, the datacenter goes back to the region rule until COD's next server check
-  measures it again; if it is still too slow, it is blocked again. Until then COD may put you on it. Its panel says
-  "Re-testing". Farther datacenters stay blocked.
+  reopened LobbyLock) or more than 3 days old, the datacenter goes back to the region rule until a COD server check
+  measures it again. COD's checks are irregular and don't always include every datacenter, so this can take a whole
+  session or longer; until then COD may put you on it. The new result replaces the old ones; if it is still too slow,
+  it is blocked again. Its panel says "Re-testing". Farther datacenters stay blocked.
 - A server-list update that would remove a COD datacenter (or more than half of its addresses) is refused and the
   current list is kept.
 - **Test:** exit LobbyLock (tray → Exit) and open it again. A datacenter that was blocked by a small margin should show
-  as allowed with "Re-testing", and after COD's next server check it should show a new result. Send the zip when done.
+  as allowed with "Re-testing". After a COD server check that includes it (this may not happen in every session) it
+  should show a new result. Send the zip when done, even if no new result appeared.
 
 **New in v0.2.8:**
 - COD now sometimes checks only some of its servers. LobbyLock also uses these partial checks (at least 5 addresses in

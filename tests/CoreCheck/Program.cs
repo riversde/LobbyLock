@@ -632,12 +632,12 @@ namespace CoreCheck
 
             // ---- controller: opening LobbyLock again re-tests; a result that ages while running is re-tested too
             uint dalIp = db.Get(dal)!.Ranges[0].Start + 10, lonIp = db.Get(lon)!.Ranges[0].Start + 10;
-            (AppController C, MemoryFirewall Fw, Func<long> Clock, Action<int> Run, Action<TimeSpan> Shift) Make(DateTime seen, DateTime now0)
+            (AppController C, MemoryFirewall Fw, Func<long> Clock, Action<int> Run, Action<TimeSpan> Shift) Make(DateTime seen, DateTime now0, double lonMs = 150, double dalMs = 80)
             {
                 var dir = TempDir();
                 var st = new PersistedState { CleanExit = true };
                 st.Settings.FilterOn = true; st.Settings.ThresholdMs = 75; st.Settings.Preset = Presets.NorthAmerica; st.Settings.Onboarded = true;
-                st.Stats.Add(Stat(dal, 80, seen)); st.Stats.Add(Stat(lon, 150, seen));
+                st.Stats.Add(Stat(dal, dalMs, seen)); st.Stats.Add(Stat(lon, lonMs, seen));
                 new Store(dir).Save(st);
                 long clock = 0; var now = now0;
                 var fw = new MemoryFirewall();
@@ -666,6 +666,50 @@ namespace CoreCheck
             b.Shift(TimeSpan.FromDays(Freshness.StaleDays));
             b.Run(Freshness.StaleDays > 0 ? AppController.FreshnessCheckEveryMs / 1000 + 2 : 1);
             Check("retest ctl: a result that ages past 3 days while running is re-tested", !b.Fw.Blocks(dalIp) && b.Fw.Blocks(lonIp) && b.Fw.ApplyCount > applies);
+
+            // review v0.2.9 F01: a re-tested region's next result replaces its old ones (real QoS engine, real sweep)
+            var first = Sweeps().Where(r => r.Time == "2026-12-20 18:44:24").Select(r => (r.Ip, r.Ms)).ToList();
+            List<(string, double)> WithMiami(double ms) => first.Select(x => db.Lookup(Ip(x.Ip))?.Key == mia ? (x.Ip, ms) : (x.Ip, x.Ms)).ToList();
+            bool stillRetesting = false;
+            RegionStat RunSweep(List<double> recent, bool retest, double ms, bool silent = false)
+            {
+                var e = new QosEngine(db, () => start.AddMinutes(10));
+                e.LoadState(new[] { new RegionStat { Key = mia, Recent = recent, Sweeps = recent.Count, LastSeenUtc = before } }, null);
+                if (retest) e.SetRetestKeys(new[] { mia });
+                long end = FeedSweep(e, 1000, WithMiami(ms), silent ? ip => db.Lookup(Ip(ip))?.Key == mia : null);
+                e.Tick(end + QosEngine.SweepLengthMs);
+                stillRetesting = e.IsRetesting(mia);
+                return e.GetStats().Single(x => x.Key == mia);
+            }
+            var faster = RunSweep(new List<double> { 80, 80, 80 }, true, 45);
+            Check("retest engine: faster result replaces the old ones", faster.Recent.Count == 1 && Math.Abs(faster.Median!.Value - 45) <= 1, string.Join(",", faster.Recent));
+            Check("retest engine: and it now decides (allowed)", !Planner.Build(db, new List<RegionStat> { faster }, s, null, fresh).BlockedKeys.Contains(mia));
+            var slower = RunSweep(new List<double> { 110, 80, 80, 70, 70, 70 }, true, 76);
+            Check("retest engine: a new slow result is not hidden by old fast ones", Math.Abs(slower.Median!.Value - 76) <= 1
+                  && Planner.Build(db, new List<RegionStat> { slower }, s, null, fresh).BlockedKeys.Contains(mia), string.Join(",", slower.Recent));
+            var normal = RunSweep(new List<double> { 80, 80, 80 }, false, 45);
+            Check("retest engine: without a re-test the window keeps rolling (unchanged)", normal.Recent.Count == 4 && normal.Median == 80);
+            var quiet = RunSweep(new List<double> { 80, 80, 80 }, true, 45, silent: true);
+            Check("retest engine: no reply keeps the old results and the re-test", quiet.Recent.Count == 3 && quiet.SilentSweeps == 1 && quiet.LastSeenUtc == before
+                  && stillRetesting);
+
+            // the controller marks the re-tested regions in the engine (Dallas above)
+            Check("retest ctl: re-tested region is marked in the engine", a.C.EngineForTests.IsRetesting(dal) && !a.C.EngineForTests.IsRetesting(lon));
+
+            // review v0.2.9 F03: expiry that changes only the reason (same blocked ranges) refreshes what is shown
+            // London 80 ms vs 75: blocked on latency, and the NA rule blocks it too. Dallas far (150 ms) so nothing else
+            // changes on expiry: the blocked ranges stay identical and no reconcile runs (only the reason changes)
+            var c3 = Make(t0.AddMinutes(1), t0, lonMs: 80, dalMs: 150);
+            c3.Run(20);
+            string LonReason() => JsonDocument.Parse(c3.C.BuildStateJson()).RootElement.GetProperty("regions").EnumerateArray()
+                .Single(r => r.GetProperty("key").GetString() == lon).GetProperty("reason").GetString()!;
+            string r1 = LonReason();
+            int ap3 = c3.Fw.ApplyCount;
+            c3.Shift(TimeSpan.FromDays(Freshness.StaleDays).Add(TimeSpan.FromHours(1)));
+            c3.Run(AppController.FreshnessCheckEveryMs / 1000 + 2);
+            string r2 = LonReason();
+            Check("retest ctl: reason refreshed without a firewall change", r1 == "latency" && r2 == "preset" && c3.Fw.Blocks(lonIp)
+                  && c3.Fw.ApplyCount == ap3, $"{r1} -> {r2}, applies {ap3}->{c3.Fw.ApplyCount}");
         }
 
         private static void FeedGuardTests()
@@ -693,6 +737,26 @@ namespace CoreCheck
             var same = new RegionDbDocument { Generated = "t" };
             foreach (var r in emb.Regions) same.Regions.Add(new Region { Key = r.Key, Cod = r.Cod, Prefixes = r.Prefixes.ToList() });
             Check("feed guard: embedded list accepted against itself", FeedUpdater.CheckAgainst(emb, same) == null);
+
+            // review v0.2.9 F04: a COD region with no addresses now is still refused when it disappears
+            var empty = new RegionDb(Doc(("vultr:US:Miami", true, Array.Empty<string>())), "cur");
+            Check("feed guard: missing COD region refused even when empty", FeedUpdater.CheckAgainst(empty, Doc(("azure:x", false, new[] { "20.0.0.0/16" }))) != null);
+
+            // review v0.2.9 F02: COD flags come only from the embedded list; an old cache cannot keep a retired region guarded
+            var dir = TempDir();
+            var cachePath = Path.Combine(dir, "regions-downloaded.json.gz");
+            var cached = new RegionDbDocument { Generated = "t" };
+            foreach (var r in emb.Regions) cached.Regions.Add(new Region { Key = r.Key, Cod = r.Cod, Prefixes = r.Prefixes.ToList(), City = r.City, Cc = r.Cc, Continent = r.Continent, Provider = r.Provider, Lat = r.Lat, Lon = r.Lon });
+            cached.Regions.Add(new Region { Key = "vultr:XX:Retired", Cod = true, Prefixes = new List<string> { "203.0.113.0/24" }, Provider = "Vultr" });
+            RegionDb.WriteDocument(cached, cachePath);
+            var loaded = RegionDb.LoadBest(cachePath, null);
+            Check("feed guard: cache loaded", loaded.Source == "downloaded");
+            Check("feed guard: COD flag of a region the release dropped is cleared", loaded.Get("vultr:XX:Retired") is { Cod: false });
+            var codKey = emb.Regions.First(r => r.Cod).Key;
+            Check("feed guard: COD flags of the release kept", loaded.Get(codKey) is { Cod: true });
+            var next = new RegionDbDocument { Generated = "t" };
+            foreach (var r in loaded.Regions.Where(r => r.Key != "vultr:XX:Retired")) next.Regions.Add(new Region { Key = r.Key, Cod = r.Cod, Prefixes = r.Prefixes.ToList() });
+            Check("feed guard: updates accepted again after the release dropped it", FeedUpdater.CheckAgainst(loaded, next) == null);
         }
 
         private static void FeedTests()

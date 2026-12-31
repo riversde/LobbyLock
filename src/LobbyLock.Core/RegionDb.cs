@@ -143,9 +143,11 @@ namespace LobbyLock.Core
                     var doc = ReadDocument(fs);
                     if (doc.Regions.Count >= 20 && doc.Regions.Sum(r => r.Prefixes.Count) >= 1000)
                     {
-                        // keep COD knowledge from the embedded copy
+                        // COD knowledge comes from the embedded copy only (review v0.2.9 F02): a release that drops a
+                        // retired COD region also clears the flag carried by an older cache, so the feed guard no
+                        // longer protects it and updates are accepted again
                         foreach (var r in doc.Regions)
-                            if (embedded.Get(r.Key) is { Cod: true }) r.Cod = true;
+                            r.Cod = embedded.Get(r.Key) is { Cod: true };
                         return new RegionDb(doc, "downloaded");
                     }
                     log?.Invoke("Cached server list looks incomplete; using the built-in list.");

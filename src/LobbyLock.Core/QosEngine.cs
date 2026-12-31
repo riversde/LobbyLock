@@ -389,6 +389,9 @@ namespace LobbyLock.Core
                 double? med = acc.Ms.Count > 0 ? MedianOf(acc.Ms) : null;
                 if (med != null)
                 {
+                    // v0.2.9 (review F01): a region being re-tested starts a new window, so its old results (the ones set
+                    // aside) can neither keep it blocked after it got faster nor keep it allowed after a new slow result
+                    if (_retestKeys.Remove(key)) st.Recent.Clear();
                     st.Recent.Add(Math.Round(med.Value, 1));
                     if (st.Recent.Count > KeepSweeps) st.Recent.RemoveAt(0);
                     st.Best = st.Best == null ? med : Math.Min(st.Best.Value, med.Value);
@@ -504,6 +507,16 @@ namespace LobbyLock.Core
         public uint CurrentMatchIp { get { lock (_gate) return _matchIp; } }
 
         public List<RegionStat> GetStats() { lock (_gate) return _stats.Values.Select(Clone).ToList(); }
+
+        /// <summary>v0.2.9: regions whose old result is set aside for a re-test (Planner reason "retest"). Their next
+        /// successful measurement replaces the old results instead of joining them; set from every plan build.</summary>
+        private HashSet<string> _retestKeys = new(StringComparer.Ordinal);
+        public void SetRetestKeys(IEnumerable<string> keys)
+        {
+            var set = new HashSet<string>(keys, StringComparer.Ordinal);
+            lock (_gate) _retestKeys = set;
+        }
+        internal bool IsRetesting(string key) { lock (_gate) return _retestKeys.Contains(key); }
         public List<MatchRecord> GetHistory() { lock (_gate) return _history.ToList(); }
 
         public void LoadState(IEnumerable<RegionStat>? stats, IEnumerable<MatchRecord>? history)

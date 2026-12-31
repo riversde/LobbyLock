@@ -126,9 +126,9 @@ namespace LobbyLock.Core
             var problems = new List<string>();
             foreach (var old in current.Regions.Where(r => r.Cod).OrderBy(r => r.Key, StringComparer.Ordinal))
             {
-                ulong before = AddressCount(old.Prefixes);
-                if (before == 0) continue;   // nothing to lose
+                // a COD region missing from the new list is refused even when it has no addresses now (review v0.2.9 F04)
                 if (!byKey.TryGetValue(old.Key, out var now)) { problems.Add($"{old.Key} missing"); continue; }
+                ulong before = AddressCount(old.Prefixes);
                 ulong after = AddressCount(now.Prefixes);
                 if (after < before * (1 - MaxCodShrink)) problems.Add($"{old.Key} {before} -> {after} addresses");
             }

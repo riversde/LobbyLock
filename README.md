@@ -44,8 +44,10 @@ Taken in demo mode (`LobbyLock.exe --demo`), which shows simulated traffic and n
    **Re-test:** a blocked datacenter can't be measured (Windows drops COD's ping to it), so its last result would
    never change. If that result is less than 25 ms over your Max ping and it is from an earlier LobbyLock session
    (LobbyLock was closed and opened again) or more than 3 days old, the datacenter is set back to the region rule
-   until COD's next server check measures it again; if it is still too slow, it is blocked again. Until then COD
-   may put you on it. Farther datacenters stay blocked.
+   until a COD server check measures that datacenter again. COD's checks are irregular and do not always include
+   every datacenter, so this can take a whole session or longer, and until then COD may put you on it. The new
+   result replaces the old ones (it does not average with them); if it is still too slow, it is blocked again.
+   Farther datacenters stay blocked. (The ping shown is the median of a datacenter's recent checks.)
 3. **Block.** Outbound **UDP only**, **only for the game's .exe** (or UDP ports 3074–3076 until the game
    has been seen once), to the official IP ranges of the far datacenters (Vultr geofeed, Google Cloud
    `cloud.json`, Azure Service Tags). Logins, store, voice, Battle.net/Steam and every other app are not

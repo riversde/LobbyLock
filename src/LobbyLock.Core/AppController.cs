@@ -386,8 +386,14 @@ namespace LobbyLock.Core
             if (now - _lastFreshnessCheck >= FreshnessCheckEveryMs)
             {
                 _lastFreshnessCheck = now;
-                if (_plan != null && Settings.FilterOn && BuildPlan().Fingerprint != _plan.Fingerprint)
-                    Reconcile("old measurements expired");
+                if (_plan != null)
+                {
+                    var rebuilt = BuildPlan();
+                    if (Settings.FilterOn && rebuilt.Fingerprint != _plan.Fingerprint) Reconcile("old measurements expired");
+                    // same blocked ranges but other reasons (e.g. latency -> region rule): keep the shown reasons current
+                    // without touching the firewall (review v0.2.9 F03)
+                    else if (!Settings.FilterOn || rebuilt.Fingerprint == _plan.Fingerprint) _plan = rebuilt;
+                }
             }
             if (_dirtyAt >= 0 && now - _dirtyAt >= DebounceMs)
             {
@@ -604,9 +610,15 @@ namespace LobbyLock.Core
         private long _lastFreshnessCheck;
 
         internal Freshness CurrentFreshness() => new(_utcNow(), _sessionStartUtc);
+        internal QosEngine EngineForTests => _engine;
 
-        private BlockPlan BuildPlan() =>
-            Planner.BuildProtecting(_engine.Db, _engine.GetStats(), Settings, ProtectedIps(), CurrentFreshness());
+        private BlockPlan BuildPlan()
+        {
+            var plan = Planner.BuildProtecting(_engine.Db, _engine.GetStats(), Settings, ProtectedIps(), CurrentFreshness());
+            // review v0.2.9 F01: a re-tested region's next result replaces its old ones (set from every plan build)
+            _engine.SetRetestKeys(plan.Decisions.Where(d => d.Reason == "retest").Select(d => d.Region.Key));
+            return plan;
+        }
 
         private void MarkDirty(long now) => _dirtyAt = now;
 
