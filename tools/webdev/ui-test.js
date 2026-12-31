@@ -85,6 +85,18 @@ const fs = require("fs");
   await page.waitForTimeout(300);
   check("ui: Esc closes drawer", await page.evaluate(() => !document.querySelector("#drawer").classList.contains("show")));
 
+  // issue #1 (GPU): no endless animation and no backdrop blur anywhere in the styles; reduced-motion turns them off
+  // (file:// stylesheets can't be read from the page, so the CSS text is read from disk next to the page)
+  const cssText = require("fs").readFileSync(require("path").join(require("path").dirname(process.argv[2]), "app.css"), "utf8")
+    .replace(/\/\*[\s\S]*?\*\//g, "");
+  const anim = await page.evaluate(() => {
+    const radar = document.querySelector(".radar");
+    return { it: radar ? getComputedStyle(radar, "::after").animationIterationCount : "none" };
+  });
+  anim.bad = (cssText.match(/[^;{}]*(infinite|backdrop-filter)[^;{}]*/g) || []).map((s) => s.trim());
+  anim.reduced = /@media\s*\(prefers-reduced-motion:\s*reduce\)/.test(cssText);
+  check("ui: no endless animations or backdrop blur (issue #1)", anim.bad.length === 0 && anim.reduced && anim.it !== "infinite", JSON.stringify(anim));
+
   // v0.2.9 re-test: an old result just over the limit is allowed and explained; the slider preview mirrors the rule
   const rt = await page.evaluate(() => {
     const skip = new Set(window.LL_SENT.filter((x) => x.cmd === "setOverride").map((x) => x.key));

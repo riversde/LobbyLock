@@ -706,7 +706,9 @@
       if (e.key === "Escape") { closeDrawer(); toggleMenu(false); $("#confirm").classList.remove("show"); closeRules(); }
     });
     // 1 s local refresh for timers ("ago", pause countdown, match clock)
-    setInterval(() => { if (S) { renderFilter(); renderMatch(); renderChips(); } }, 1000);
+    // #1: nothing to draw while the window is hidden (tray/minimized); catch up as soon as it is shown again
+    setInterval(() => { if (S && !document.hidden) { renderFilter(); renderMatch(); renderChips(); } }, 1000);
+    document.addEventListener("visibilitychange", () => { if (S && !document.hidden) render(); });
   }
 
   // ------------------------------------------------------------------ boot

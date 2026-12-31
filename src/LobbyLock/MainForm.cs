@@ -27,6 +27,9 @@ namespace LobbyLock
         private RawCapture? _capture;
         private bool _webReady, _exiting, _trayHintShown;
         private string? _pendingState;
+        /// <summary>#1: false while the window is in the tray or minimized; the page then gets no state and WebView2 no
+        /// longer renders (its GPU use drops to zero). The latest state is held and sent when the window is shown.</summary>
+        private bool _webShown = true;
         private readonly RegisteredWaitHandle _showWait;
 
         public MainForm(string dataDir, string rootDir, bool demo, bool devtools, EventWaitHandle showEvent)
@@ -49,8 +52,8 @@ namespace LobbyLock
             _ctl = new AppController(dataDir, fw, demo ? null : new GameDetector(), Program.Version, demo, () => HighResClock.NowMs);
             _ctl.StateChanged += json =>
             {
-                if (_webReady) _web.CoreWebView2.PostWebMessageAsString(json);
-                else _pendingState = json;
+                if (_webReady && _webShown) _web.CoreWebView2.PostWebMessageAsString(json);
+                else _pendingState = json;   // not ready yet, or hidden (#1): only the latest state is kept
                 UpdateTray(json);
             };
             _ctl.Notify += (title, text) =>
@@ -75,6 +78,10 @@ namespace LobbyLock
             {
                 try { BeginInvoke(new Action(ShowFromTray)); } catch { }
             }, null, Timeout.Infinite, false);
+
+            // #1: stop rendering in the tray and when minimized (Resize covers minimize/restore)
+            VisibleChanged += (_, _) => UpdateWebVisibility();
+            Resize += (_, _) => UpdateWebVisibility();
 
             _timer.Tick += (_, _) =>
             {
@@ -324,6 +331,25 @@ namespace LobbyLock
                 _tray.Text = text.Length > 63 ? text.Substring(0, 63) : text;
             }
             catch { }
+        }
+
+        /// <summary>#1: the WebView2 control only renders while the window can be seen. Setting the control's Visible
+        /// sets its controller's IsVisible, which stops Chromium's rendering (and its GPU work) while false.</summary>
+        private void UpdateWebVisibility()
+        {
+            bool show = Visible && WindowState != FormWindowState.Minimized;
+            if (show == _webShown) return;
+            _webShown = show;
+            try
+            {
+                _web.Visible = show;
+                if (show && _webReady && _pendingState != null)
+                {
+                    _web.CoreWebView2.PostWebMessageAsString(_pendingState);
+                    _pendingState = null;
+                }
+            }
+            catch (Exception ex) { _ctl.Log("Window visibility change failed: " + ex.Message); }
         }
 
         private void ShowFromTray()

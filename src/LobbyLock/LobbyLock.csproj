@@ -10,8 +10,8 @@
     <RootNamespace>LobbyLock</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
-    <Version>0.2.9</Version>
-    <FileVersion>0.2.9.0</FileVersion>
+    <Version>0.2.10</Version>
+    <FileVersion>0.2.10.0</FileVersion>
     <Authors>LobbyLock</Authors>
     <Company>LobbyLock</Company>
     <Product>LobbyLock</Product>

@@ -1,4 +1,4 @@
-# LobbyLock v0.2.9 (beta) — guía para probar / tester guide
+# LobbyLock v0.2.10 (beta) — guía para probar / tester guide
 
 **Español** · English below
 
@@ -8,6 +8,14 @@ Windows, para que el matchmaking te ponga en servidores cercanos. No hay que toc
 
 **Esto es una beta:** funciona y ya se probó en partidas reales, pero puede tener errores. Si algo raro
 pasa, **Pausar 30 min** o **Filtro APAGADO** lo deja todo como antes al instante.
+
+## Novedades en v0.2.10
+- **Menos uso de GPU (issue #1):** la ventana ya no dibuja nada mientras está en la bandeja o minimizada, y con la
+  ventana abierta ya no hay animaciones sin fin (radar, puntos que parpadean, anillo de la partida). Si en Windows
+  tienes apagado "Efectos de animación", no hay animaciones.
+- **Probar:** con COD cerrado, abre el Administrador de tareas → Procesos → "WebView2 Manager" y mira la columna GPU
+  del "WebView2 GPU Process": con la ventana abierta sin tocar nada, minimizada, y en la bandeja (cerrar con la X).
+  Minimizada y en la bandeja debe quedar en 0 %. Envía una captura o los números.
 
 ## Novedades en v0.2.9
 - **Medir de nuevo:** un datacenter bloqueado no se puede medir (Windows bloquea el ping de COD hacia él), así que su
@@ -147,6 +155,14 @@ in Windows Firewall, so matchmaking puts you on close servers. No router changes
 
 **This is a beta:** it works and has been tested in real matches, but it may still have bugs. If anything looks
 wrong, **Pause 30 min** or **Filter OFF** puts everything back immediately.
+
+**New in v0.2.10:**
+- **Less GPU use (issue #1):** the window draws nothing while it is in the tray or minimized, and with the window open
+  there are no endless animations anymore (radar, blinking dots, match ring). With Windows "Animation effects" turned
+  off there are no animations at all.
+- **Test:** with COD closed, open Task Manager → Processes → "WebView2 Manager" and watch the GPU column of "WebView2
+  GPU Process": window open and idle, minimized, and in the tray (close with the X). Minimized and in the tray it
+  should stay at 0%. Send a screenshot or the numbers.
 
 **New in v0.2.9:**
 - **Re-test:** a blocked datacenter can't be measured (Windows drops COD's ping to it), so its last result never

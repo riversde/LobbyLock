@@ -1,4 +1,4 @@
-# LobbyLock — v0.2.9 (beta)
+# LobbyLock — v0.2.10 (beta)
 
 ![platform](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6)
 

@@ -29,7 +29,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 
 /* ---------- top bar */
 .topbar { display: flex; align-items: center; gap: 18px; padding: 12px 20px; border-bottom: 1px solid var(--line);
-  background: rgba(11, 15, 23, .7); backdrop-filter: blur(8px); }
+  background: rgba(11, 15, 23, .94); }   /* #1: no backdrop blur (every redraw re-blurred the bar) */
 .brand { display: flex; align-items: center; gap: 10px; min-width: 190px; }
 .logo { width: 36px; height: 36px; border-radius: 9px; box-shadow: 0 0 18px rgba(60, 240, 160, .35); }
 .brand-name { font-weight: 800; font-size: 18px; letter-spacing: .3px; }
@@ -41,7 +41,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .chip.ok .dot { background: var(--green); box-shadow: 0 0 10px var(--green); }
 .chip.warn .dot { background: var(--amber); box-shadow: 0 0 10px var(--amber); }
 .chip.bad .dot { background: var(--red); box-shadow: 0 0 10px var(--red); }
-.chip.live .dot { animation: blink 1.6s infinite; }
+.chip.live .dot { animation: blink 1.6s 3; }   /* #1: a few blinks, never endless */
 @keyframes blink { 50% { opacity: .35; } }
 .top-actions { display: flex; align-items: center; gap: 10px; }
 .icon-btn { width: 36px; height: 36px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); font-size: 20px; line-height: 1; }
@@ -127,7 +127,7 @@ input[type=range]:active::-webkit-slider-thumb { cursor: grabbing; box-shadow: 0
 #cardMatch { position: relative; overflow: hidden; }
 .live-badge { display: inline-flex; align-items: center; gap: 6px; background: rgba(255, 84, 112, .15); color: #ff8aa0; border-radius: 6px;
   padding: 2px 8px; font-size: 11px; font-weight: 800; letter-spacing: 1px; }
-.live-badge::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--red); animation: blink 1s infinite; }
+.live-badge::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--red); }   /* #1: static (the card redraws every second) */
 .match-city { font-size: 26px; font-weight: 800; margin: 4px 0 0; line-height: 1.2; }
 .match-meta { color: var(--muted); font-size: 12.5px; }
 .match-stats { display: flex; gap: 22px; margin-top: 8px; }
@@ -137,7 +137,7 @@ input[type=range]:active::-webkit-slider-thumb { cursor: grabbing; box-shadow: 0
 .radar { position: absolute; right: -40px; top: -40px; width: 200px; height: 200px; border-radius: 50%; opacity: .5;
   background: repeating-radial-gradient(circle, transparent 0 22px, rgba(76, 201, 255, .12) 23px 24px); }
 .radar::after { content: ""; position: absolute; inset: 0; border-radius: 50%;
-  background: conic-gradient(from 0deg, rgba(76, 201, 255, .35), transparent 25%); animation: spin 3s linear infinite; }
+  background: conic-gradient(from 0deg, rgba(76, 201, 255, .35), transparent 25%); animation: spin 3s linear 2; }   /* #1: two turns, then still */
 @keyframes spin { to { transform: rotate(360deg); } }
 .waiting-title { font-size: 20px; font-weight: 700; margin: 4px 0; position: relative; }
 .waiting-sub { color: var(--muted); font-size: 13px; position: relative; max-width: 85%; }
@@ -162,7 +162,7 @@ input[type=range]:active::-webkit-slider-thumb { cursor: grabbing; box-shadow: 0
 .dc text { font-size: 8px; fill: #cfd8ec; paint-order: stroke; stroke: #0b0f17; stroke-width: 2.4px; pointer-events: none; font-weight: 600; }
 .ripple { fill: none; stroke-width: 1.4; animation: ripple 1.8s ease-out forwards; }
 @keyframes ripple { from { r: 2; opacity: .9; } to { r: 26; opacity: 0; } }
-.match-ring { fill: none; stroke: #fff; stroke-width: 1.6; animation: pulse 1.4s ease-in-out infinite; }
+.match-ring { fill: none; stroke: #fff; stroke-width: 1.6; animation: pulse 1.4s ease-in-out 3; }   /* #1: 3 pulses when the match starts */
 @keyframes pulse { 0%, 100% { r: 7; opacity: 1; } 50% { r: 12; opacity: .3; } }
 .match-label { font-size: 10px; font-weight: 800; fill: #fff; paint-order: stroke; stroke: #0b0f17; stroke-width: 3px; }
 .map-legend { position: absolute; left: 12px; bottom: 10px; display: flex; gap: 12px; font-size: 11.5px; color: var(--muted);
@@ -256,7 +256,7 @@ input[type=range]:active::-webkit-slider-thumb { cursor: grabbing; box-shadow: 0
 .rule-tags { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
 .rule-prog { margin-top: 4px; word-break: break-all; }
 .rule-err { margin-top: 4px; color: var(--amber); word-break: break-word; }
-.overlay { position: fixed; inset: 0; background: rgba(5, 8, 14, .72); backdrop-filter: blur(5px); z-index: 40; display: none; align-items: center; justify-content: center; }
+.overlay { position: fixed; inset: 0; background: rgba(5, 8, 14, .84); z-index: 40; display: none; align-items: center; justify-content: center; }
 .overlay.show { display: flex; animation: fade .2s; }
 @keyframes fade { from { opacity: 0; } }
 .modal { width: min(620px, 92vw); background: var(--bg2); border: 1px solid var(--line); border-radius: 18px; padding: 28px; box-shadow: var(--shadow); animation: pop .25s ease; }
@@ -291,3 +291,8 @@ input[type=range]:active::-webkit-slider-thumb { cursor: grabbing; box-shadow: 0
 .bmc-btn img { width: 18px; height: 18px; border-radius: 4px; }
 .bmc-btn:hover { filter: brightness(1.06); }
 .bmc-btn:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+
+/* #1: Windows "Animation effects" off -> no animations at all */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
